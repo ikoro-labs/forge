@@ -9,6 +9,66 @@ Ce dépôt a été recréé le 2026-10-23 ; l'ancien est `ikoro-labs/forge-archi
 numéros de PR et de ticket nus (`#38`) renvoient à l'ancien dépôt ; un renvoi au nouveau dépôt
 porte son nom (`ikoro-labs/forge#7`).
 
+## [1.26.0] - 2026-11-29
+
+La première partie de F-0003 (l'usine autonome) : l'identité GitHub des agents, les collections de l'humain
+protégées, la question d'une session longue reprise à la fin de son tour, le relais qui réessaie, et l'agent
+épinglé à un ticket. Version mineure : des clés et des hooks nouveaux, comme la 1.25.0 pour sa clé protégée ; sans
+les clés, rien ne change, sauf `question_stop`, que la clé `question-default-delay` déjà déclarée allume.
+Déclencheur de la clé `release-trigger` atteint (22 fusions en attente pour 1 demandée, mesuré le 2026-11-28 sur
+`53b8a50`).
+
+- Hooks :
+  - `guard_git` refuse une écriture GitHub sans jeton d'installation (`ghs_`) quand les clés protégées
+    `agent-token-command` et `agent-login` sont déclarées ; un groupe `gh` inconnu de ses tables est fermé par
+    défaut (ikoro-labs/forge#401, PR ikoro-labs/forge#418). `agent_identity.agent_env` construit l'environnement
+    d'un agent : le jeton d'installation seul, l'identité git de l'application et un `CLAUDE_ENV_FILE` qui
+    renouvelle le jeton avant chaque commande `Bash` (PR ikoro-labs/forge#430) ; personne ne l'appelle encore.
+  - `guard_human_data` refuse à un agent d'écrire dans les collections de la clé protégée `human-collections`
+    (ikoro-labs/forge#400, PR ikoro-labs/forge#423).
+  - `question_stop` (Stop) retient une session qui a posé `ready-for-human` ou `needs-info`, puis bloque l'arrêt à
+    l'échéance de `question-default-delay` avec la consigne (ikoro-labs/forge#404, PR ikoro-labs/forge#420). Il
+    compte ses propres blocages depuis le dernier message de l'humain (8 au plus) et laisse passer l'arrêt quand une
+    tâche de fond tourne (PR ikoro-labs/forge#429).
+  - Le décompte des sessions vivantes laisse de côté une session de la clé libre `ignored-session` qui tient un
+    verrou vivant (ikoro-labs/forge#403, PR ikoro-labs/forge#416) ; un relais refusé en code 6 réessaie jusqu'à la
+    borne de `CLAUDE_HANDOFF_RETRY_MINUTES` (PR ikoro-labs/forge#425).
+- Skills : `forge:feature-build F-NNNN --ticket <n>` mène un seul ticket jusqu'à la fusion ou au verdict de sa PR
+  (ikoro-labs/forge#406, PR ikoro-labs/forge#426). `question_delay.py route --apply` rend `ready-for-agent` à un
+  ticket qui attendait une réponse.
+- Scripts : `factory_slo.py baseline` relève la ligne de base avant le répartiteur (ikoro-labs/forge#405, PR
+  ikoro-labs/forge#421) ; `factory_slo.py report` gagne la ligne `agent-identity` (ikoro-labs/forge#430).
+- Tests : la suite passe à 3003 tests sous Linux, 6 ignorés (mesuré le 2026-11-29 sur cette PR, tête
+  `53b8a50` plus la version et le journal).
+- Gestes humains : `agent-token-command`, `agent-login` et `human-collections` s'écrivent dans
+  `docs/agents/usine-gardes.md`, chemin protégé, par l'humain. Les deux premières ensemble, et seulement une fois
+  cette version installée : avec elles, une écriture GitHub sans jeton `ghs_` est refusée. Sur ce dépôt,
+  `plugins/forge/hooks/usine.py` devient un chemin protégé (PR ikoro-labs/forge#412).
+- Resté dehors : le répartiteur (ikoro-labs/forge#407, ikoro-labs/forge#408), qui écrira les verrous et appellera
+  `agent_env` ; jusque-là aucune session n'est ignorée. L'attente de `question_stop` (12 minutes au plus, où les
+  messages peuvent s'empiler) reste telle quelle, en attente d'un choix de l'humain (ikoro-labs/forge#404).
+  `CLAUDE_ENV_FILE` a été essayé sur une session de trois commandes avec un faux jeton, sous bash ; une heure, un
+  vrai jeton, un push et zsh ne l'ont pas été. Rien de cette version n'a été vu en marche sur un projet
+  consommateur ; l'essai de bout en bout passe sur `53b8a50`, tête de `main`, le 2026-11-28.
+
+### Objectifs de service
+
+État de chaque objectif au 2026-11-28.
+
+| Objectif | Cible | Fenêtre | Valeur | Budget restant | État |
+|---|---|---|---|---|---|
+| `accept-round-1` | >= 99 % | 30 j | 68.1 % | 0 % sur 1 % | épuisé |
+| `lead-time p90` | <= 1 h | 30 j | 542.2 h | 0 h sur 1 h | épuisé |
+| `release-lag p90` | <= 1 h | 30 j | 32.2 h | 0 h sur 1 h | épuisé |
+| `escaped-defects` | <= 1 % | 30 j | 0 % | 1 % sur 1 % | tenu |
+| `change-failure` | <= 1 % | 30 j | 0 % | 1 % sur 1 % | tenu |
+| `human-touch` | <= 1 % | 30 j | 32.02 % | 0 % sur 1 % | épuisé |
+| `main-green` | >= 100 % | 30 j | 96.86 % | 0 % sur 0 % | épuisé |
+| `judge-recall` | >= 99 % | 30 j | sans objet | aucun résultat du jeu de référence (option `--reference` absente) | sans objet |
+| `false-accept` | <= 0 % | 30 j | sans objet | aucun résultat du jeu de référence (option `--reference` absente) | sans objet |
+
+Aucun `escaped-defect` ouvert depuis le 2026-11-28.
+
 ## [1.25.0] - 2026-11-28
 
 Le plafond de PR d'un ticket laisse dehors les petites PR, et le design d'une feature estime la taille de chaque
