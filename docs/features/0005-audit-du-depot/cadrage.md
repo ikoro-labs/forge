@@ -17,8 +17,8 @@ le premier cadrage cite ; aucun cadrage ne s'ouvre tant que ce rapport n'est pas
 prouve qu'un projet entre dans la chaîne des features avec une image commune et sourcée de son
 dépôt, et qu'aucune configuration ne retire cette étape.
 
-Brouillon de la session forge, réponses des décideurs reportées : chaque décision renvoie à sa question de la
-séance `seances/2026-11-28-ikoro-labs-cadrage.md` (section 9).
+Brouillon de la session forge, réponses des décideurs et de l'humain reportées : chaque décision renvoie à sa
+question des séances `seances/2026-11-28-ikoro-labs-cadrage.md` et `seances/2026-11-29-ikoro-labs-cadrage.md`.
 
 ## 1. Problème
 
@@ -77,8 +77,8 @@ une usine modulaire : F-0006 (Q11).
 Sans objet (clé `entry-gate` absente, `docs/agents/usine.md:127`) : la matrice ne délègue pas
 l'entrée d'une feature tant que la clé l'est (`docs/agents/decisions.md:64-65`). La feature est
 admise par son issue de suivi #413, ouverte à la demande de l'humain de la clé `accepting-human`
-(`idee.md:7`, `:37-39`). Q1 est réservée à l'humain (`forge:product-owner`, aucune case, veto) : son
-acceptation de ce cadrage vaut entrée.
+(`idee.md:7`, `:37-39`). Q1, réservée à l'humain (`forge:product-owner`, aucune case, veto) : il répond que
+l'acceptation de ce cadrage vaut entrée (séance du 2026-11-29).
 
 ## 4. Observabilité
 
@@ -94,7 +94,7 @@ acceptation de ce cadrage vaut entrée.
 |---|---|---|
 | Un secret ou une donnée réelle entre dans le rapport, sur un dépôt public | EXI-06 ; le script scanne les fichiers et le rapport, et nomme les chemins à risque sans les citer ; relecture par `forge:qc` ; aucun hook de forge ne cherche aujourd'hui un secret dans un écrit (constat du 2026-11-28) | Une valeur de secret dans un diff de rapport |
 | `guard_readonly` ne voit pas `Read` (`hooks.json:58`), et ce que lit l'agent part vers l'API du modèle | Liste de lecture et chemins exclus fournis par le script ; pas d'outil web ; le résidu (`cat` d'un chemin exclu) est écrit, un garde de lecture reste une option T5 puis H1 | Un chemin exclu dans « chemins lus » de l'en-tête |
-| Le lot 1 de F-0003 ou la fusion humaine (H1) du garde tarde, et les dates glissent | Le garde n'attend que #400 et #404 (Q13) ; au 2027-01-08 non tenu, `needs-your-attention` sur #413 plutôt qu'une clôture sans garde (Q15) | 11 sous-tickets ouverts sur 12 dans #340 au 2026-11-28 |
+| Le lot 1 de F-0003 ou la fusion humaine (H1) du garde tarde, et les dates glissent | Rien de F-0005 ne part avant la fin du lot 1 (Q13, séance du 2026-11-29) ; au 2027-01-08 non tenu, `needs-your-attention` sur #413 plutôt qu'une clôture sans garde (Q15) | 11 sous-tickets ouverts sur 12 dans #340 au 2026-11-28 |
 | Le garde ne lit que `origin/main` | Une autre branche par défaut n'est pas servie : la documentation le dit (Q6) | Un refus sur un dépôt dont la branche par défaut n'est pas `main` |
 | Le garde bloque un projet déjà branché au milieu d'une feature | Il ne refuse que la création d'un `cadrage.md` absent ; un cadrage existant se modifie (Q7) | Un refus sur un cadrage déjà présent |
 | Un rapport vide ou de complaisance satisfait le garde | Le garde lit le rapport sur la branche par défaut, donc après relecture ; l'en-tête est vérifié (SHA, sections présentes) | Un rapport sans SHA ou sans section accepté |
@@ -118,11 +118,12 @@ cités. Aucun dépôt privé n'est lu depuis un autre dépôt.
 | 2026-11-28 | Priorité : après F-0003, avant F-0006 | ikoro-labs (`idee.md:38-39`) | cadrage, sources |
 | 2026-11-28 | Q2, Q7, Q8, Q11, Q12 (taille M, sans lot unique), Q15 | `forge:product-owner` (P1 à P3) | tour 2 |
 | 2026-11-28 | Q3, Q4, Q9, Q10, Q14 ; Q5 et Q6 sur la forme, fusion par l'humain (H1) ; Q13 pour la part technique : le garde attend #400 et #404 | `forge:staff-engineer` (T2, T4, T5) | tour 2 |
+| 2026-11-29 | Q1 : l'acceptation vaut entrée. Q13 : rien de F-0005 (agent, skill et script compris) avant la fin du lot 1 de F-0003 | ikoro-labs, relayé par sa session de pilotage (#413) | 2026-11-29 |
 
 ## 8. Critères d'arrêt
 
-Dates gardées par `forge:product-owner` (Q15) ; le staff-engineer les juge fragiles (Q13) ; l'acceptation
-les fixe.
+Dates gardées par `forge:product-owner` (Q15) avant la réponse à Q13 ; le staff-engineer les juge fragiles
+(Q13) ; la première dépend de la fin du lot 1 de F-0003, non datée ; l'acceptation les fixe.
 
 | Vérification | Condition de poursuite | Si non atteinte |
 |---|---|---|
@@ -132,13 +133,9 @@ les fixe.
 
 ## 9. Points ouverts
 
-Chaque point renvoie à la séance `seances/2026-11-28-ikoro-labs-cadrage.md`, tours 1 et 2. Q2 à Q12,
-Q14 et Q15 sont tranchées par les décideurs et reportées ci-dessus ; restent à l'humain de la clé
-`accepting-human` :
-
-- Q1 (réservée, aucune case, veto) : la condition d'entrée, section 3 ; son acceptation vaut entrée.
-- Q13 (réservée, aucune case) : laisser partir l'agent, le skill et le script avant la fin du lot 1 de
-  F-0003, ce qui ne touche pas les hooks ; recommandation du staff-engineer : oui. Commentée sur #413.
+Aucun point n'est ouvert pour l'humain. Q2 à Q12, Q14 et Q15 sont tranchées par les décideurs (séance
+`seances/2026-11-28-ikoro-labs-cadrage.md`, tours 1 et 2) ; Q1 et Q13, réservées à l'humain de la clé
+`accepting-human`, ont leur réponse dans `seances/2026-11-29-ikoro-labs-cadrage.md`.
 
 Pour la spec : qui porte la PR du rapport hors feature (la règle des tickets s'y applique) ; l'effet du
 garde sur l'essai de bout en bout (Q8) ; le seuil du dépôt neuf, la liste des chemins secrets, le nom de
