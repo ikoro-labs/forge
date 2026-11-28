@@ -223,3 +223,38 @@ def env_file(config: Mapping[str, list[str]], project: Path, timeout: float = TI
         f"fi\n"
         f"unset __forge_token __forge_limit {others}\n"
     )
+
+
+def agent_env(
+    config: Mapping[str, list[str]],
+    base: Mapping[str, str],
+    *,
+    env_path: Path,
+    project: Path,
+    token: Callable[[str], str] = fresh_token,
+    user_id: Callable[[str, str], str] = lookup_user_id,
+) -> dict[str, str]:
+    """The environment of an agent launched under the identity of the App, or `IdentityError`.
+
+    The dispatcher calls it with the environment it would give the agent (`base`, left unchanged) and
+    launches the agent with what it returns. `GH_TOKEN` is the installation token that the command of
+    `agent-token-command` printed, and every other GitHub token variable of `base` is gone: the human's
+    token never reaches an agent. `GIT_AUTHOR_*` and `GIT_COMMITTER_*` are the identity of the App
+    (`git_identity`, its numeric id read under the new token). `CLAUDE_ENV_FILE` names the file written
+    at `env_path` (mode 0600), which renews the token before each `Bash` command (`env_file`).
+
+    A key that cannot be read, a command that fails, an id that cannot be read: `IdentityError`, and no
+    file is written. The caller launches no agent, and does not fall back to the human's token.
+    """
+    if problem := _key_problem(config):
+        raise IdentityError(problem)
+    login = config[LOGIN_KEY][0]
+    fresh = token(token_command(config))
+    identity = git_identity(login, user_id(login, fresh))
+    text = env_file(config, project)
+    kept = {name: value for name, value in base.items() if name not in (*TOKEN_VARIABLES, *OTHER_TOKEN_VARIABLES)}
+    descriptor = os.open(env_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.chmod(env_path, 0o600)
+    return {**kept, "GH_TOKEN": fresh, **identity, "CLAUDE_ENV_FILE": str(env_path)}

@@ -9,6 +9,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 
 import support  # noqa: F401  met les hooks sur le chemin d'import
@@ -78,9 +79,9 @@ class TheGitIdentityOfTheApp(unittest.TestCase):
 class TheNumericIdOfTheApp(unittest.TestCase):
     def test_a14_the_id_is_asked_of_github_under_the_installation_token(self) -> None:
         """F-0003 A14: `gh api users/<login>` with the installation token; the login is URL-encoded; the id is returned."""
-        calls: list[tuple[list[str], dict[str, str]]] = []
+        calls: list[tuple[list[str], Mapping[str, str]]] = []
 
-        def run(argv: list[str], env: dict[str, str]) -> str:
+        def run(argv: list[str], env: Mapping[str, str]) -> str:
             calls.append((argv, env))
             return "4242\n"
 
@@ -92,10 +93,10 @@ class TheNumericIdOfTheApp(unittest.TestCase):
     def test_a14_an_answer_that_is_not_a_number_or_a_failed_call_is_an_error_without_the_token(self) -> None:
         """F-0003 A14, T10: not digits, a failing `gh`: `IdentityError`, and the token is in no message."""
 
-        def not_a_number(argv: list[str], env: dict[str, str]) -> str:
+        def not_a_number(argv: list[str], env: Mapping[str, str]) -> str:
             return f"{INSTALLATION}\n"
 
-        def failing(argv: list[str], env: dict[str, str]) -> str:
+        def failing(argv: list[str], env: Mapping[str, str]) -> str:
             raise OSError(f"gh failed with {INSTALLATION}")
 
         for name, run in (("not a number", not_a_number), ("failing", failing)):
