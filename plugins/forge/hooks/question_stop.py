@@ -25,13 +25,17 @@ stop pass; the dispatcher's tick takes it there. The hook never loops and never 
 - the hook fails open: the key `question-default-delay` absent, a delay or a transcript that cannot be
   read, `gh` failing, an error of its own, and the stop passes. It exits 0 whatever happens.
 
-Only the Bash commands of the session are read (`gh issue edit` and `gh pr edit` with `--add-label`, and
-`gh api .../issues/<n>/labels` with a `labels[]=` field); a label set by another tool is not seen.
+Only the Bash commands of the session are read (`gh issue edit` and `gh pr edit` with `--add-label`, one or
+several numbers, behind a newline, `&&` or a variable assignment, and `gh api .../issues/<n>/labels` with a
+`labels[]=` field); a label set by another tool is not seen. A command aimed at another repository (`-R`,
+`--repo`, `GH_REPO=`) is not read: the hook asks `gh` about the project's own repository, where that number
+is another item. A `gh api` path or an item URL that names a repository is read as the project's own.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import sys
 import time
@@ -62,8 +66,15 @@ CAP_MESSAGE = (
 )
 SCRIPT = Path(question_delay.__file__).resolve()
 OPERATORS = {";", "&&", "||", "|", "&", "(", ")"}
+SEPARATORS = ";&|()\n"  # the characters a word of operators is made of
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
 Runner = question_delay.Runner
+
+
+class TooLate(Exception):
+    """The hook's deadline is reached: it asks `gh` no more and lets the stop pass."""
+
 Answer = dict[str, str]  # `decision` and `reason`, or `systemMessage`
 
 
@@ -103,7 +114,8 @@ def tool_uses(entry: Mapping[str, object]) -> list[dict]:
 
 def segments(command: str) -> list[list[str]]:
     """The words of each simple command of a shell line; [] when the line cannot be split."""
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=SEPARATORS)
+    lexer.whitespace = " \t\r"  # a newline ends a command, as `;` does
     lexer.whitespace_split = True
     try:
         words = list(lexer)
@@ -111,7 +123,7 @@ def segments(command: str) -> list[list[str]]:
         return []
     found: list[list[str]] = [[]]
     for word in words:
-        if word in OPERATORS or set(word) <= set(";&|()"):
+        if word in OPERATORS or set(word) <= set(SEPARATORS):
             found.append([])
         else:
             found[-1].append(word)
@@ -123,16 +135,37 @@ def item_number(word: str) -> int | None:
     return int(tail) if tail.isdigit() else None
 
 
+def item_numbers(words: list[str]) -> list[int]:
+    """The tickets and pull requests a `gh ... edit` names: the words that are not a flag nor its value."""
+    found: list[int] = []
+    after_flag = False
+    for word in words:
+        if after_flag:
+            after_flag = False
+        elif word.startswith("-"):
+            after_flag = "=" not in word
+        elif (number := item_number(word)) is not None:
+            found.append(number)
+    return found
+
+
+def elsewhere(words: list[str]) -> bool:
+    """Whether a command is aimed at a repository of its own naming (`-R`, `--repo`, `GH_REPO=`)."""
+    return any(w == "--repo" or w.startswith(("-R", "--repo=", "GH_REPO=")) for w in words)
+
+
 def labels_added(command: str) -> dict[int, set[str]]:
     """The labels a shell line adds, by ticket or pull request number."""
     found: dict[int, set[str]] = {}
-    for words in segments(command):
-        if words[:1] != ["gh"]:
+    for line in segments(command):
+        skipped = next((i for i, word in enumerate(line) if not ASSIGNMENT.match(word)), len(line))
+        words = line[skipped:]
+        if words[:1] != ["gh"] or elsewhere(line):
             continue
-        number: int | None = None
+        numbers: list[int] = []
         labels: set[str] = set()
         if words[1:2] in (["issue"], ["pr"]) and words[2:3] == ["edit"]:
-            number = next((n for w in words[3:] if (n := item_number(w)) is not None), None)
+            numbers = item_numbers(words[3:])
             for position, word in enumerate(words):
                 if word == "--add-label" and position + 1 < len(words):
                     labels.update(part.strip() for part in words[position + 1].split(","))
@@ -142,12 +175,13 @@ def labels_added(command: str) -> dict[int, set[str]]:
             for word in words[2:]:
                 parts = word.rstrip("/").split("/")
                 if len(parts) >= 3 and parts[-1] == "labels" and parts[-3] == "issues" and parts[-2].isdigit():
-                    number = int(parts[-2])
+                    numbers = [int(parts[-2])]
             labels.update(
                 word.split("=", 1)[1].strip() for word in words[2:] if word.startswith("labels[]=")
             )
-        if number is not None and labels:
-            found.setdefault(number, set()).update(labels)
+        if labels:
+            for number in numbers:
+                found.setdefault(number, set()).update(labels)
     return found
 
 
@@ -248,6 +282,14 @@ def decide(
     run = run or factory_slo.run_command
     now = now or (lambda: datetime.now(timezone.utc))
     sleep = sleep or time.sleep
+    deadline = now() + timedelta(seconds=HOOK_TIMEOUT - MARGIN)
+
+    def bounded(argv: list[str], cwd: Path) -> str:
+        """`run`, until the deadline: a reading is several `gh` calls, and none starts too late."""
+        if now() >= deadline:
+            raise TooLate
+        return run(argv, cwd)
+
     path = event.get("transcript_path")
     if not isinstance(path, str) or not path or event.get("agent_id") or background_running(event):
         return None
@@ -263,13 +305,12 @@ def decide(
     if not numbers:
         return None
     capped = blocks_in_passage(entries) >= STOP_CAP
-    deadline = now() + timedelta(seconds=HOOK_TIMEOUT - MARGIN)
     while True:
-        dated = [
-            (moment, question)
-            for question in open_questions(project, run, numbers)
-            if (moment := question.due_at(delay)) is not None
-        ]
+        try:
+            waiting = open_questions(project, bounded, numbers)
+        except TooLate:
+            return None
+        dated = [(moment, question) for question in waiting if (moment := question.due_at(delay)) is not None]
         if not dated:
             return None
         current = now()

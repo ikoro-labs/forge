@@ -21,9 +21,9 @@ from unittest import mock
 
 import support
 from handoff_header import process_start
-from question_delay import main as route_main
 from question_delay import Question
-from question_stop import HOOK_TIMEOUT, POLL, decide, instruction, main
+from question_delay import main as route_main
+from question_stop import HOOK_TIMEOUT, MARGIN, POLL, decide, instruction, main
 from test_question_delay import NOW, RESERVED, STAFF, Gh, issue, labeled
 
 HOOK = support.PLUGIN / "hooks" / "question_stop.py"
@@ -248,6 +248,42 @@ class DueQuestion(unittest.TestCase):
         self.assertEqual(labels_added("gh issue comment 12 --body 'ready-for-human'"), {})
         self.assertEqual(labels_added("gh issue edit 12 --remove-label ready-for-human"), {})
         self.assertEqual(labels_added("echo 'unterminated"), {})
+
+
+    def test_newlines_env_prefixes_and_several_numbers_are_read(self) -> None:
+        """F-0003 A34: the finding D4: a newline separates two commands, a variable before `gh` does not hide
+        it, and `gh issue edit 12 13` labels both; a flag's value is not an item."""
+        from question_stop import labels_added
+
+        self.assertEqual(
+            labels_added("echo start\ngh issue edit 12 --add-label ready-for-human\necho done"),
+            {12: {"ready-for-human"}},
+        )
+        self.assertEqual(
+            labels_added("GH_PAGER=cat NO_COLOR=1 gh issue edit 12 --add-label needs-info"), {12: {"needs-info"}}
+        )
+        self.assertEqual(
+            labels_added("gh issue edit 12 13 --add-label ready-for-human"),
+            {12: {"ready-for-human"}, 13: {"ready-for-human"}},
+        )
+        self.assertEqual(labels_added("gh pr edit --add-label needs-info 7"), {7: {"needs-info"}})
+        self.assertEqual(labels_added("gh issue edit 12 --milestone 5 --add-label needs-info"), {12: {"needs-info"}})
+        self.assertEqual(labels_added("gh issue edit https://github.com/o/r/issues/12 --add-label needs-info"), {12: {"needs-info"}})
+        self.assertEqual(labels_added("echo 'a\ngh issue edit 12 --add-label needs-info'"), {})
+
+    def test_a_command_aimed_at_another_repository_is_not_this_repositorys_question(self) -> None:
+        """F-0003 A34: the finding D5: `-R`, `--repo` or `GH_REPO` name a repository the hook does not read
+        (its `gh api` calls are about the project's own); #12 there is not #12 here."""
+        from question_stop import labels_added
+
+        for command in (
+            "gh issue edit 12 -R other/repo --add-label ready-for-human",
+            "gh issue edit 12 --repo other/repo --add-label ready-for-human",
+            "gh issue edit 12 --repo=other/repo --add-label ready-for-human",
+            "gh -R other/repo issue edit 12 --add-label ready-for-human",
+            "GH_REPO=other/repo gh issue edit 12 --add-label ready-for-human",
+        ):
+            self.assertEqual(labels_added(command), {}, command)
 
 
 class ReservedGesture(unittest.TestCase):
@@ -485,6 +521,27 @@ class BackgroundWork(unittest.TestCase):
         event = session.event(background_tasks=[self.TASK], session_crons=[{"id": "cron-001", "recurring": True}])
         result = session.process(due_fixture(minutes=11), event=event)
         self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+
+
+class Deadline(unittest.TestCase):
+    def test_no_gh_call_starts_after_the_deadline(self) -> None:
+        """F-0003 A39: the finding D6: each reading is several `gh` calls; with a call that takes 100 seconds,
+        the hook stops asking at the deadline (the timeout less its margin) and lets the stop pass."""
+        session = Session(self)
+        session.write(human(), tool_call(LABEL_COMMAND), tool_result())
+        gh = Gh({12: issue(12, ["ready-for-human"])}, {12: [labeled("ready-for-human", -100 / 3600)]})
+        clock = Clock()
+        started: list[datetime] = []
+
+        def slow(argv: list[str], cwd: Path) -> str:
+            started.append(clock.at)
+            clock.at += timedelta(seconds=100)
+            return gh(argv, cwd)
+
+        answer = decide(session.event(), run=slow, now=clock.now, sleep=clock.sleep)
+        limit = NOW + timedelta(seconds=HOOK_TIMEOUT - MARGIN)
+        self.assertTrue(started and max(started) <= limit, [moment - NOW for moment in started])
+        self.assertIsNone(answer)
 
 
 class OtherSessions(unittest.TestCase):
