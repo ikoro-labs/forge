@@ -146,3 +146,8 @@ script de la 1.22.0, ou de la tête de `main` passé à `release.py` par `--essa
 - `human-collections` : ce dépôt ne publie aucune page dont l'humain écrit une collection ; `guard_human_data`
   ne refuse rien ici (« sans objet (clé `human-collections` absente) »), et le geste de l'humain qui la
   déclare est décrit dans `docs/usine-autonome.md`.
+- `dispatch-command`, `dispatch-relaunch-cap`, `agent-slots` : ce dépôt ne déclare pas le répartiteur (ticket
+  #407). Elles disent ce que l'usine lance sans l'humain, et combien d'agents et de relances elle admet : si
+  elles étaient dans `usine.md`, qu'une PR ordinaire change, un agent écrirait sa propre commande de lancement.
+  Elles se lisent donc ici, sur `origin/main`, et le geste de les écrire revient à l'humain (chemin protégé).
+  Rien ne les lit encore ; une fois le répartiteur livré, chacune absente rendra « sans objet (clé `<nom>` absente) ».
