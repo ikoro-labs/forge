@@ -21,8 +21,9 @@ from unittest import mock
 
 import support
 from handoff_header import process_start
+from question_delay import Question
 from question_delay import main as route_main
-from question_stop import HOOK_TIMEOUT, POLL, decide, main
+from question_stop import HOOK_TIMEOUT, POLL, decide, instruction, main
 from test_question_delay import NOW, RESERVED, STAFF, Gh, issue, labeled
 
 HOOK = support.PLUGIN / "hooks" / "question_stop.py"
@@ -66,14 +67,19 @@ def said(text: str) -> dict:
     return {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}
 
 
-def feedback(hook: str = "question_stop") -> dict:
-    """What Claude Code writes in the transcript each time a Stop hook blocked the stop."""
-    reason = f"Blocked by the forge plugin ({hook}): the question #12 waits."
-    return {
-        "type": "user",
-        "isMeta": True,
-        "message": {"role": "user", "content": f"Stop hook feedback:\n[command hook 2]: {reason}"},
-    }
+def feedback(own: bool = True) -> dict:
+    """What Claude Code writes in the transcript each time a Stop hook blocked the stop: the first line, the
+    hook's number, its reason as the hook wrote it, a trailer. `own` is a block of this hook (its real
+    instruction); else a block of the output guard (a reason copied from a real transcript)."""
+    if own:
+        reason = instruction(Question(12, "issue", ["ready-for-human"]), "10 min", Path("/project"))
+    else:
+        reason = (
+            "Blocked by the output guard (forge plugin): your reply to the human does not follow"
+            " `templates/session-reply.md`. Rewrite the reply, fixing each point:\n- the field `Done` is missing"
+        )
+    text = f"Stop hook feedback:\n[command hook 2]: {reason}\n\nThis hook comes from the forge@ikoro-labs plugin."
+    return {"type": "user", "isMeta": True, "message": {"role": "user", "content": text}}
 
 
 class Session:
@@ -348,23 +354,80 @@ class StopCap(unittest.TestCase):
         answer = decide(session.event(), run=gh, now=Clock().now, sleep=Clock().sleep)
         self.assertEqual(answer and answer["decision"], "block")
 
-    def test_a_tool_call_resets_the_count_as_it_does_for_claude_code(self) -> None:
-        """F-0003 A37: Claude Code resets its cap at each tool call; so does the count of the hook."""
+    def with_tool_calls(self, blocks: int) -> list[dict]:
+        """A passage where each block of the hook is followed by a tool call, which resets Claude Code's cap."""
+        step = [said("..."), feedback(), tool_call("ls"), tool_result()]
+        return [human(), tool_call(LABEL_COMMAND), tool_result(), *(step * blocks), said("again")]
+
+    def test_a_tool_call_between_the_blocks_does_not_reset_the_cap(self) -> None:
+        """F-0003 A37 (RSQ-10): the cap is absolute for a passage. Eight blocks, each followed by a tool call,
+        and the ninth stop passes with the message; before, such a session was held for as long as it called a tool."""
         session = Session(self)
-        gh = self.stop_after(session, blocks=0)
-        entries = [human(), tool_call(LABEL_COMMAND), tool_result(), *([said("..."), feedback()] * 8)]
-        entries += [tool_call("ls"), tool_result(), said("one more"), feedback()]
-        session.write(*entries)
-        answer = decide(session.event(), run=gh, now=Clock().now, sleep=Clock().sleep)
+        session.write(*self.with_tool_calls(8))
+        answer = decide(session.event(), run=self.due_gh(), now=Clock().now, sleep=Clock().sleep)
+        self.assertIsNotNone(answer)
+        assert answer is not None
+        self.assertNotIn("decision", answer)
+        self.assertIn("cap of 8", answer["systemMessage"])
+
+    def test_fifty_stops_with_a_tool_call_each_are_released_at_the_ninth(self) -> None:
+        """F-0003 A37 (RSQ-10): the finding D1, replayed: a session that calls one tool between two stops is
+        blocked 8 times, whatever the number of stops, and then released."""
+        session = Session(self)
+        gh = self.due_gh()
+        blocks = 0
+        entries = [human(), tool_call(LABEL_COMMAND), tool_result()]
+        for _ in range(50):
+            session.write(*entries)
+            answer = decide(session.event(), run=gh, now=Clock().now, sleep=Clock().sleep)
+            if answer and answer.get("decision") == "block":
+                blocks += 1
+                entries += [said("..."), feedback(), tool_call("ls"), tool_result()]
+        self.assertEqual(blocks, 8)
+
+    def test_seven_blocks_with_tool_calls_between_them_still_block_the_eighth_time(self) -> None:
+        """F-0003 A37: the count is of the hook's blocks; the tool calls are not counted as blocks."""
+        session = Session(self)
+        session.write(*self.with_tool_calls(7))
+        answer = decide(session.event(), run=self.due_gh(), now=Clock().now, sleep=Clock().sleep)
         self.assertEqual(answer and answer["decision"], "block")
 
-    def test_a_stop_blocked_by_another_hook_counts_toward_the_cap(self) -> None:
-        """F-0003 A37: Claude Code's cap counts every Stop hook block of the turn, not this hook's alone."""
+    def test_the_blocks_of_another_hook_are_not_this_hooks_blocks(self) -> None:
+        """F-0003 A37: eight Stop blocks of the output guard are not eight blocks of this hook: the cap, and
+        its message that says a question stays unanswered, are for the hook's own blocks."""
         session = Session(self)
-        entries = [human(), tool_call(LABEL_COMMAND), tool_result(), *([said("..."), feedback("guard_output")] * 8)]
+        entries = [human(), tool_call(LABEL_COMMAND), tool_result(), *([said("..."), feedback(own=False)] * 8)]
         session.write(*entries)
         answer = decide(session.event(), run=self.due_gh(), now=Clock().now, sleep=Clock().sleep)
+        self.assertEqual(answer and answer["decision"], "block")
+
+    def test_blocks_of_both_hooks_count_only_for_the_hook_that_wrote_them(self) -> None:
+        """F-0003 A37: seven of its own and any number of the guard's: the eighth is still held, the ninth is not."""
+        session = Session(self)
+        mixed = [said("..."), feedback(own=False), said("..."), feedback()]
+        session.write(human(), tool_call(LABEL_COMMAND), tool_result(), *(mixed * 7))
+        answer = decide(session.event(), run=self.due_gh(), now=Clock().now, sleep=Clock().sleep)
+        self.assertEqual(answer and answer["decision"], "block")
+        session.write(human(), tool_call(LABEL_COMMAND), tool_result(), *(mixed * 8))
+        answer = decide(session.event(), run=self.due_gh(), now=Clock().now, sleep=Clock().sleep)
         self.assertIn("systemMessage", answer or {})
+
+    def test_blocks_before_the_humans_last_message_are_not_this_passage(self) -> None:
+        """F-0003 A37: the human's new message starts a new passage and a new count."""
+        session = Session(self)
+        old = [human(), tool_call(LABEL_COMMAND), tool_result(), *([said("..."), feedback()] * 8)]
+        session.write(*old, human("one more thing"), tool_call(LABEL_COMMAND), tool_result(), said("waiting"))
+        answer = decide(session.event(), run=self.due_gh(), now=Clock().now, sleep=Clock().sleep)
+        self.assertEqual(answer and answer["decision"], "block")
+
+    def test_stop_hook_active_alone_does_not_release_the_session(self) -> None:
+        """F-0003 A37: `stop_hook_active` is true from the first continuation on; it cannot tell the eighth
+        block from the first, so the hook counts the transcript's blocks and does not pass on this field."""
+        session = Session(self)
+        session.write(*self.with_tool_calls(2))
+        event = session.event(stop_hook_active=True)
+        answer = decide(event, run=self.due_gh(), now=Clock().now, sleep=Clock().sleep)
+        self.assertEqual(answer and answer["decision"], "block")
 
     def test_a_question_not_held_by_the_hook_does_not_get_the_cap_message(self) -> None:
         """F-0003 A37: the message is for a stop the hook would have held; a question due far away passes quietly."""
@@ -372,6 +435,56 @@ class StopCap(unittest.TestCase):
         self.stop_after(session, blocks=8)
         gh = Gh({12: issue(12, ["ready-for-human"])}, {12: [labeled("ready-for-human", 1 / 60)]})
         self.assertIsNone(decide(session.event(), run=gh, now=Clock().now, sleep=Clock().sleep))
+
+
+class BackgroundWork(unittest.TestCase):
+    """A background task of the session is running (the `background_tasks` of the Stop event, documented at
+    code.claude.com/docs/en/hooks, section Stop input): the session is paused, not done; the stop passes."""
+
+    TASK = {"id": "task-001", "type": "shell", "status": "running", "description": "tail logs", "command": "tail -f x"}
+
+    def held(self, **fields: object) -> dict | None:
+        session = Session(self)
+        session.write(human(), tool_call(LABEL_COMMAND), tool_result())
+        gh = Gh({12: issue(12, ["ready-for-human"])}, {12: [labeled("ready-for-human", 11 / 60)]})
+        clock = Clock()
+        answer = decide(session.event(**fields), run=gh, now=clock.now, sleep=clock.sleep)
+        self.assertEqual(clock.slept, [])
+        return answer
+
+    def test_a_running_background_task_lets_the_stop_pass_though_a_question_is_due(self) -> None:
+        """F-0003 A34 (RSQ-10): the finding D2: a task of the session runs, the question is due, the stop passes."""
+        self.assertIsNone(self.held(background_tasks=[self.TASK]))
+
+    def test_a_running_background_task_lets_the_stop_pass_while_a_question_is_not_yet_due(self) -> None:
+        """F-0003 A34: the finding D2: with a question due in 10 minutes, the hook does not sleep 600 seconds."""
+        session = Session(self)
+        session.write(human(), tool_call(LABEL_COMMAND), tool_result())
+        gh = Gh({12: issue(12, ["ready-for-human"])}, {12: [labeled("ready-for-human", 0)]})
+        clock = Clock()
+        event = session.event(background_tasks=[self.TASK])
+        self.assertIsNone(decide(event, run=gh, now=clock.now, sleep=clock.sleep))
+        self.assertEqual(clock.slept, [])
+
+    def test_no_background_task_holds_the_session_as_before(self) -> None:
+        """F-0003 A34: an empty list, or no field at all, says nothing is in flight: the hook acts."""
+        self.assertEqual((self.held(background_tasks=[]) or {}).get("decision"), "block")
+        self.assertEqual((self.held() or {}).get("decision"), "block")
+
+    def test_a_shape_the_hook_does_not_know_lets_the_stop_pass(self) -> None:
+        """F-0003 A39: a field that is not a list, or a task that is not an object, is not understood: the
+        hook fails open, as it does for every input it cannot read."""
+        self.assertIsNone(self.held(background_tasks="running"))
+        self.assertIsNone(self.held(background_tasks={"id": "task-001"}))
+        self.assertIsNone(self.held(background_tasks=["task-001"]))
+
+    def test_the_event_of_the_documentation_passes_through_the_process(self) -> None:
+        """F-0003 A34: the example Stop input of the documentation (one shell task, one cron), hook as a process."""
+        session = Session(self)
+        session.write(human(), tool_call(LABEL_COMMAND), tool_result())
+        event = session.event(background_tasks=[self.TASK], session_crons=[{"id": "cron-001", "recurring": True}])
+        result = session.process(due_fixture(minutes=11), event=event)
+        self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
 
 
 class OtherSessions(unittest.TestCase):
