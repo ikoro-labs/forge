@@ -276,12 +276,16 @@ Ce qu'il fait, dans l'ordre :
 
 1. Il relève dans le transcript les étiquettes que la session a posées depuis le dernier message de
    l'humain (une commande `Bash` : `gh issue edit` ou `gh pr edit` avec `--add-label`, `gh api .../issues/<n>/labels`
-   avec un champ `labels[]=`). Une étiquette posée par un autre outil, un outil MCP par exemple, n'est pas vue.
+   avec un champ `labels[]=`), seule ou derrière un saut de ligne, un `&&` ou une affectation de variable, pour un
+   ou plusieurs numéros. Une étiquette posée par un autre outil, un outil MCP par exemple, n'est pas vue ; une
+   commande qui vise un autre dépôt (`-R`, `--repo`, `GH_REPO=`) non plus, car son numéro est un autre objet du
+   dépôt du projet. Un chemin `gh api` ou une URL qui nomme un dépôt se lit comme celui du projet.
 2. Il relit chaque question par les fonctions de `question_delay.py` (`questions`, `Question.due_at`), jamais par
    une copie de leur logique : ouverte, toujours étiquetée, datée.
 3. Il garde la session ouverte et relit la question toutes les 30 secondes, jusqu'à l'échéance. Une échéance
    plus lointaine que le `timeout` de son entrée (780 secondes) moins une minute laisse passer l'arrêt : le
-   tick du répartiteur la reprend (ticket 8, partie c).
+   tick du répartiteur la reprend (ticket 8, partie c). Aucun appel à `gh` ne part après cette limite : une
+   lecture est plusieurs appels, et un `gh` lent ne peut plus porter l'attente au-delà du `timeout`.
 4. À l'échéance, il bloque l'arrêt (`decision: block`) : le décideur (`forge:staff-engineer` pour une question
    technique, `forge:product-owner` pour une question produit), puis `question_delay.py route ... --apply`.
    Une décision réversible est postée par défaut et retire l'étiquette ; un geste réservé reçoit un rappel, et
@@ -290,10 +294,18 @@ Ce qu'il fait, dans l'ordre :
 Ce qu'il laisse passer, toujours : une question qui porte déjà un `Rappel (question-default-delay)` (A36, c'est
 ce qui rend l'arrêt qui suit un rappel libre, A35), un événement d'un sous-agent (`agent_id`), un agent du
 répartiteur (son `name` du registre correspond à `ignored-session` et son pid tient un verrou vivant, comme
-`handoff_header.other_sessions` : c'est le tick qui le sert, A38), le neuvième arrêt de suite (A37) avec un
-message sur sa sortie qui dit que le plafond de 8 est atteint, et tout échec : clé absente, délai ou transcript
-illisible, `gh` en échec, erreur du hook (A39). Le plafond se compte comme Claude Code le compte : les blocages
-de `Stop` depuis le dernier appel d'outil, ceux de n'importe quel hook.
+`handoff_header.other_sessions` : c'est le tick qui le sert, A38), une session dont une tâche de fond tourne
+(`background_tasks` de l'événement `Stop`, non vide : elle est en pause, pas finie), le neuvième arrêt d'un
+passage (A37) avec un message sur sa sortie qui dit que le plafond de 8 est atteint, et tout échec : clé
+absente, délai ou transcript illisible, `gh` en échec, forme de `background_tasks` inconnue, erreur du hook
+(A39).
+
+Le plafond est absolu pour un passage : le hook compte ses propres blocages dans le transcript depuis le dernier
+message de l'humain, et un appel d'outil entre deux ne remet rien à zéro (RSQ-10). Les blocages d'un autre hook
+de `Stop` (`guard_output`, `guard_completion`, `guard_files`) ne sont pas les siens : le transcript les écrit
+tous pareil (`Stop hook feedback:`, le numéro du hook, sa raison), et la raison dit à qui ils sont. Le plafond de
+Claude Code (8 de suite, remis à zéro à chaque appel d'outil) reste une seconde borne, plus lâche.
+`stop_hook_active` n'est pas lu : il est vrai dès la première reprise, il ne dit pas si c'est la huitième.
 
 `hooks.json` n'a aucun `|| exit 2` pour cette entrée : un hook `Stop` qui sort en 2 retient la session, et
 `"onFailure"` est sans effet sur `Stop`. La commande finit par `; exit 0`. `hooks.json` est un chemin protégé :
@@ -303,7 +315,12 @@ la PR de ce ticket est fusionnée par l'humain.
 transcript est un fichier que le test écrit, d'après le format relevé dans un transcript réel de la version
 2.1.330 (entrée `user` marquée `isMeta` dont le texte commence par `Stop hook feedback:`). Pas éprouvé sur une
 vraie session : une attente de plusieurs minutes dans un hook `Stop`, la prise en compte de `timeout` à 780
-secondes et le blocage qui relance la session n'ont pas été vus de bout en bout. La question de la décision Q6
+secondes et le blocage qui relance la session n'ont pas été vus de bout en bout. La forme de `background_tasks`
+est celle de la documentation des hooks (code.claude.com/docs/en/hooks, entrée du `Stop`), pas relevée sur une
+vraie session ; le champ `status` n'est pas lu, ses valeurs n'y sont pas listées, et toute entrée compte comme une
+tâche en cours. La reconnaissance de ses propres blocages tient à la raison du hook dans le transcript, relevée sur
+des blocages réels d'autres hooks ; un transcript où plusieurs hooks bloquent d'un coup dans une seule entrée n'a
+pas été vu. La question de la décision Q6
 du design reste donc à éprouver sur un vrai poste, avant que le tick (ticket 8) n'en dépende. Linux seulement.
 
 ## L'agent épinglé : `forge:feature-build F-NNNN --ticket <n>` (ticket 7)
