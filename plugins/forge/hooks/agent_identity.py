@@ -12,8 +12,11 @@ No token is ever written, in a message, a journal or a file: a message names the
 
 from __future__ import annotations
 
+import os
+import re
 import subprocess
-from collections.abc import Mapping
+import urllib.parse
+from collections.abc import Callable, Mapping
 
 TOKEN_KEY = "agent-token-command"
 LOGIN_KEY = "agent-login"
@@ -22,6 +25,12 @@ PREFIX = "ghs_"
 TOKEN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN")
 # The command of `agent-token-command` signs and calls GitHub: it may take a while, never forever.
 TIMEOUT_SECONDS = 30.0
+# What a login may be: GitHub's own alphabet, and the `[bot]` suffix of an App. Nothing that could
+# end the line of a git identity or open an address (a space, a newline, `<`, `>`).
+LOGIN_FORM = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\[bot\])?")
+ID_FORM = re.compile(r"[0-9]+")
+# Asks `gh` for something: argv, the environment of the call, the standard output. Injected in tests.
+Gh = Callable[[list[str], Mapping[str, str]], str]
 
 
 class IdentityError(Exception):
@@ -135,3 +144,47 @@ def fresh_token(command: str, timeout: float = TIMEOUT_SECONDS) -> str:
     if not lines[0].startswith(PREFIX):
         raise IdentityError(f"the command of the `{TOKEN_KEY}` key printed a token that does not start with `{PREFIX}`")
     return lines[0]
+
+
+def git_identity(login: str, user_id: str) -> dict[str, str]:
+    """The git identity of the App, as the environment of an agent carries it, or `IdentityError`.
+
+    The name is the login, the address is `<id>+<login>@users.noreply.github.com`: the form GitHub
+    accepts on a push when an account hides its email, and the one that attributes a commit to the
+    App. It is in the environment (`GIT_AUTHOR_*`, `GIT_COMMITTER_*`) and never in a `git config`,
+    which every worktree shares. The login and the id are checked: neither may break the address.
+    """
+    if not LOGIN_FORM.fullmatch(login):
+        raise IdentityError(f"the `{LOGIN_KEY}` key does not hold a login that an address can carry")
+    if not ID_FORM.fullmatch(user_id):
+        raise IdentityError(f"the numeric id of the `{LOGIN_KEY}` account is not a number")
+    email = f"{user_id}+{login}@users.noreply.github.com"
+    return {
+        "GIT_AUTHOR_NAME": login, "GIT_AUTHOR_EMAIL": email,
+        "GIT_COMMITTER_NAME": login, "GIT_COMMITTER_EMAIL": email,
+    }
+
+
+def _run_gh(argv: list[str], env: Mapping[str, str]) -> str:
+    done = subprocess.run(  # noqa: S603 - a fixed `gh` call, the login is encoded
+        argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_SECONDS,
+        env=dict(env), check=True,
+    )
+    return done.stdout
+
+
+def lookup_user_id(login: str, token: str, run: Gh = _run_gh) -> str:
+    """The numeric id of the App's account, which the `noreply` address needs, or `IdentityError`.
+
+    One read of `users/<login>` under the installation token. The token is passed to the call by its
+    environment, and the call is not given the rest of the agent's: the error names the key, never the
+    token nor what `gh` printed.
+    """
+    argv = ["gh", "api", f"users/{urllib.parse.quote(login, safe='')}", "--jq", ".id"]
+    try:
+        answer = run(argv, {"GH_TOKEN": token, "PATH": os.environ.get("PATH", "")})
+    except (OSError, subprocess.SubprocessError):
+        raise IdentityError(f"the id of the `{LOGIN_KEY}` account could not be read from GitHub") from None
+    if not ID_FORM.fullmatch(answer.strip()):
+        raise IdentityError(f"GitHub did not answer a numeric id for the `{LOGIN_KEY}` account")
+    return answer.strip()
