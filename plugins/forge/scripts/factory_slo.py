@@ -76,6 +76,10 @@ The end-to-end review has two indicators of its own (`matrix-coverage`, `review-
 `revue_indicateurs.py`), read from the `matrice.md` and the `revue/boucle.tsv` of the features under the key `feature-dir` (absent: "sans objet"); `report` prints them in
 a section of its own.
 
+`agent-identity` counts the PRs created in the window that carry the section `Rapport d'agent` and whose author is
+not the key `agent-login` (`app/<slug>` and `<slug>[bot]` are one account), over the PRs that carry it: target 0.
+The key absent is "sans objet (clé `agent-login` absente)". `report` prints it, on 30 days, in a section of its own.
+
 An indicator its data cannot give (no PR in the window, a key of `docs/agents/usine.md` absent) is
 "sans objet" with its reason: never 0, never 100 %. Keys read: `release-tag` (the pattern of the
 version tags, `{version}` standing for the version), `required-contexts` (the checks of the base
@@ -230,7 +234,7 @@ class Factory:
 
     @property
     def prs(self) -> list[dict]:
-        fields = "number,title,body,state,createdAt,mergedAt,closedAt,labels,mergeCommit,closingIssuesReferences,comments"
+        fields = "number,title,body,state,author,createdAt,mergedAt,closedAt,labels,mergeCommit,closingIssuesReferences,comments"
         return cast("list[dict]", self.cached("prs", lambda: self.gh("pr", "list", "--state", "all", "--limit", "1000", "--json", fields)))
 
     @property
@@ -504,6 +508,44 @@ def human_touch(f: Factory) -> Sli:
     return ratio("human-touch", touched, len(f.created), "aucune PR ouverte dans la fenêtre")
 
 
+AGENT_REPORT = re.compile(r"^#{1,6}[ \t]*Rapport d'agent[ \t]*$", re.MULTILINE)
+IDENTITY_KEY = "agent-login"
+
+
+def account(login: str) -> str:
+    """A login as one account: `gh` writes `app/<slug>` for an App, GitHub's API `<slug>[bot]`."""
+    login = login.strip().casefold()
+    return login.removeprefix("app/").removesuffix("[bot]")
+
+
+def agent_identity(f: Factory) -> Sli:
+    """PRs of the window that carry the section `Rapport d'agent` and whose author is not `agent-login`.
+
+    The denominator is the PRs of the window that carry the section: the PR template holds it, and
+    `forge:qc` writes it. A PR without a readable author (a deleted account) is not the App's. The key
+    absent, or not one non-empty line, is "sans objet": no login is guessed. Target 0.
+    """
+    lines = f.config.get(IDENTITY_KEY, [])
+    if not lines:
+        return Sli("agent-identity", reason=f"clé `{IDENTITY_KEY}` absente")
+    if len(lines) != 1 or not lines[0].strip():
+        return Sli("agent-identity", reason=f"clé `{IDENTITY_KEY}` illisible : une seule ligne non vide est attendue")
+    login = lines[0].strip()
+    carrying = [item for item in f.created if AGENT_REPORT.search(str(item.get("body") or ""))]
+    if not carrying:
+        return Sli("agent-identity", reason="aucune PR avec la section `Rapport d'agent` dans la fenêtre")
+    others = [
+        item for item in carrying
+        if account(str((item.get("author") or {}).get("login") or "")) != account(login)
+    ]
+    numerator, denominator = len(others), len(carrying)
+    return Sli(
+        "agent-identity",
+        data={"numerateur": numerator, "denominateur": denominator, "valeur": round(numerator / denominator, 4), "cible": 0},
+        text=f"{numerator} PR d'agent d'un autre compte que `{login}` sur {denominator} ({numerator}/{denominator}), cible 0",
+    )
+
+
 def main_green(f: Factory) -> Sli:
     contexts = f.required("required-contexts")
     if not contexts:
@@ -575,7 +617,7 @@ def compute(project: Path, since: datetime, until: datetime, run: Runner = run_c
     f = Factory(project, since, until, run)
     return [
         accept_round_1(f), rework_rate(f), escaped_defects(f), lead_time(f), release_lag(f),
-        change_failure(f), restore_time(f), tokens_per_merge(f), guard_refusals(f), human_touch(f), main_green(f),
+        change_failure(f), restore_time(f), tokens_per_merge(f), guard_refusals(f), human_touch(f), main_green(f), agent_identity(f),
         reference("judge-recall", ref), reference("false-accept", ref),
         *review_slis(f),
     ]
@@ -845,6 +887,7 @@ def report(project: Path, now: datetime, run: Runner = run_command, ref: Path | 
     document["sla"] = sla_check(project, now, run)
     document["revue"] = review_check(project, now, run)
     document["refus"] = refusal_check(project, now, run)
+    document["identite"] = identity_check(project, now, run)
     return document
 
 
@@ -868,6 +911,25 @@ def refusal_markdown(document: dict) -> str:
             for label, key in (("par garde", "par_garde"), ("par agent", "par_agent"))
         )
         lines.append(f"| `{document['nom']}` | {document['texte']} | {detail} |")
+    return "\n".join(lines)
+
+
+IDENTITY_DAYS = 30
+
+
+def identity_check(project: Path, now: datetime, run: Runner = run_command) -> dict:
+    """`agent-identity` over the last `IDENTITY_DAYS` days, or "sans objet" and why."""
+    item = agent_identity(Factory(project, now - timedelta(days=IDENTITY_DAYS), now, run))
+    return {**item.to_dict(), "texte": item.text, "fenetre_jours": IDENTITY_DAYS}
+
+
+def identity_markdown(document: dict) -> str:
+    """The section « Identité des agents » of the report."""
+    lines = [f"Identité des agents, sur {document['fenetre_jours']} jours.", "", "| Indicateur | Valeur |", "|---|---|"]
+    if document["statut"] == "sans objet":
+        lines.append(f"| `{document['nom']}` | sans objet ({document['raison']}) |")
+    else:
+        lines.append(f"| `{document['nom']}` | {document['texte']} |")
     return "\n".join(lines)
 
 
@@ -939,6 +1001,8 @@ def report_markdown(document: dict) -> str:
         lines += ["", review_markdown(document["revue"])]
     if "refus" in document:
         lines += ["", refusal_markdown(document["refus"])]
+    if "identite" in document:
+        lines += ["", identity_markdown(document["identite"])]
     return "\n".join(lines)
 
 
