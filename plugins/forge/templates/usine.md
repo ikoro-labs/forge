@@ -98,7 +98,10 @@ refuse tout geste qui écrit sur GitHub (`git push`, un verbe de `gh pr`, `gh is
 en écriture, une mutation GraphQL) tant que `GH_TOKEN` (sinon `GITHUB_TOKEN`) de la session ne commence pas par
 `ghs_`, et le refus le dit ; il refuse aussi, sans condition de jeton, toute écriture par un outil MCP GitHub,
 dont le serveur tient son propre jeton : les agents écrivent par `gh`. Le jeton de l'humain ne remplace jamais
-celui de l'application. Seul le préfixe se vérifie : le garde ne prouve ni de quelle application vient le jeton
+celui de l'application. L'environnement d'un agent (`agent_identity.agent_env`) porte ce jeton et aucun autre,
+l'identité git de l'application et un fichier `CLAUDE_ENV_FILE` qui renouvelle le jeton avant chaque commande
+`Bash` ; la ligne `agent-identity` de `factory_slo.py report` compte les PR d'agent ouvertes sous un autre
+compte (cible 0). Seul le préfixe se vérifie : le garde ne prouve ni de quelle application vient le jeton
 ni qu'une commande ne le change pas pour la sienne. Sans l'une des deux clés, rien ne change : « sans objet
 (clé `agent-login` absente) », sans valeur par défaut. Une ligne répétée, ou une valeur vide, ferme toute
 écriture et le refus la cite.

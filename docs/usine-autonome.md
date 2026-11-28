@@ -74,6 +74,51 @@ commande, sa sortie ni un jeton. Rien ne prend alors le jeton de l'humain à la 
 ticket suivant ne lance aucun agent sur cette erreur. Aucun jeton n'est écrit dans un fichier ni dans un
 journal.
 
+### L'environnement d'un agent
+
+`agent_identity.agent_env(config, base, env_path=..., project=...)` est ce que le répartiteur du ticket 8
+appelle avant de lancer un agent (aucun répartiteur n'existe encore). Elle rend l'environnement de l'agent,
+sans changer `base` :
+
+- `GH_TOKEN` est le jeton que la commande vient d'imprimer ; `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`,
+  `GITHUB_ENTERPRISE_TOKEN` et `GITHUB_PERSONAL_ACCESS_TOKEN` de `base` sont retirés : l'agent n'a aucun autre
+  jeton GitHub que celui de l'application ;
+- `GIT_AUTHOR_*` et `GIT_COMMITTER_*` portent l'identité de l'application : le nom est le login, l'adresse est
+  `<id>+<login>@users.noreply.github.com`. L'identifiant numérique se lit par `gh api users/<login>` sous le
+  nouveau jeton (`lookup_user_id`). L'identité passe par l'environnement et jamais par `git config`, que tous
+  les arbres de travail partagent ;
+- `CLAUDE_ENV_FILE` nomme le fichier écrit à `env_path` (mode 0600), qui renouvelle le jeton (ci-dessous).
+
+Une clé illisible, une commande qui échoue ou un identifiant illisible lève `IdentityError` et n'écrit aucun
+fichier : aucun agent n'est lancé, et le jeton de l'humain ne le remplace pas.
+
+### Le jeton au-delà de 60 minutes
+
+Un jeton d'installation expire après une heure. Ni `gh` ni une aide de crédit ne gardent un jeton : le fichier
+de `CLAUDE_ENV_FILE`, que `agent_identity.env_file` écrit, est lancé avant chaque commande `Bash` ; il demande
+un jeton à la commande de `agent-token-command` (dans le dossier du projet, bornée à 30 secondes là où
+`timeout(1)` existe) et l'exporte en `GH_TOKEN` seulement si elle sort en 0 et imprime une ligne qui commence
+par `ghs_`. Sinon `GH_TOKEN` reste celui du lancement : le geste échoue sur un jeton expiré, jamais sous le
+jeton de l'humain. Le fichier ne tient que la commande, aucun jeton. Le coût : un lancement de la commande à
+chaque commande `Bash`, sans cache, puisque forge n'écrit aucun jeton.
+
+Le fichier est écrit pour un shell POSIX. Il n'a été joué que par `sh` et `bash` avec une vraie commande. Pas
+encore par Claude Code. Dans le binaire de la version 2.1.332 (lu, pas lancé), le chargeur de l'environnement de
+session lit le fichier que `CLAUDE_ENV_FILE` nomme dans l'environnement de son propre processus. Qu'une passe
+`claude -p` lancée avec cette variable exécute le fichier avant chaque commande `Bash`, et que la commande `gh`
+y voie le nouveau `GH_TOKEN` après plus d'une heure, reste à éprouver sur une vraie passe. Si cela ne tient pas, le
+repli est de relancer l'agent toutes les 55 minutes.
+
+### La ligne `agent-identity`
+
+`factory_slo.py report` rend, sur 30 jours, une section « Identité des agents » (`identite` dans le JSON) :
+le nombre de PR créées dans la fenêtre qui portent la section `Rapport d'agent` et dont l'auteur n'est pas
+`agent-login`, sur le nombre de PR qui la portent ; cible 0. Le gabarit de PR du dépôt porte la section : une PR
+d'agent se reconnaît à elle. `app/<slug>` (que `gh` écrit) et `<slug>[bot]` sont un seul compte, et une PR sans
+auteur lisible (un compte supprimé) n'est pas celle de l'application. Sans la clé, la ligne dit « sans objet (clé
+`agent-login` absente) » et ne liste aucune PR ; sans PR avec la section dans la fenêtre, elle dit « sans objet »
+et pourquoi. La ligne n'ajoute aucun objectif à la clé `slo`.
+
 ### Sans les clés
 
 Avec l'une des deux clés absente, rien ne change : `guard_git` ne refuse aucun geste au titre de l'identité,
@@ -85,15 +130,21 @@ pas encore.
 - Le garde ne lit que le préfixe : il ne prouve pas de quelle application vient le jeton, ni qu'aucun autre
   chemin n'emploie le jeton de l'humain. Un `export GH_TOKEN=...` ou une affectation en tête de commande
   change l'environnement de la commande, pas celui du hook, qui hérite de celui du processus `claude`.
-- Le jeton d'installation vit une heure : la tenue du jeton au-delà de 60 minutes, l'identité git des
-  commits et la ligne `agent-identity` de `factory_slo.py report` sont la partie suivante du même ticket.
+- Que GitHub nomme `agent-login` auteur d'une PR, d'un commentaire ou d'une fusion faits avec un jeton
+  d'installation (A10) est sa règle, pas celle de forge : les tests montrent que seul ce jeton atteint `gh`.
+  La ligne `agent-identity` le mesure après coup. Que GitHub accepte un `git push` sous l'adresse `noreply` de
+  l'application (A14) n'est pas joué non plus : le test pousse vers un dépôt nu local.
+- Rien n'appelle encore `agent_env` : le répartiteur du ticket 8 le fera.
 - Installer l'application, écrire les deux clés et fusionner leur PR est un geste de l'humain.
 
 ### Ce qui a été éprouvé
 
 Par les tests de `tests/test_guard_git_identity.py` (la détection d'un geste), de `tests/test_agent_identity.py`
 (le jeton et les messages), de `tests/test_agent_identity_token.py` (la commande, lancée pour de vrai) et de
-`tests/test_guard_git_identity_keys.py` (le hook joué comme un processus, dépôts jetables, `HOME` jeté), sous
+`tests/test_guard_git_identity_keys.py` (le hook joué comme un processus, dépôts jetables, `HOME` jeté), puis,
+pour l'environnement d'un agent, par `tests/test_agent_identity_env.py` (A9, A10, un faux `gh` en tête du `PATH`),
+`tests/test_agent_identity_git.py` (A14, le vrai `git`), `tests/test_agent_identity_env_file.py` (A13, un vrai
+shell POSIX) et `tests/test_factory_slo_identity.py` (A15, A16), sous
 Linux seulement. Pas encore avec une vraie application GitHub ni dans une
 vraie session de Claude Code : les noms des outils MCP des serveurs GitHub sont supposés d'après ceux qu'on
 voit dans les tests de fusion, et le comportement d'un vrai serveur n'a pas été joué.
