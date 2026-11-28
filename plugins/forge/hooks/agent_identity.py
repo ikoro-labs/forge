@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import subprocess
 import urllib.parse
 from collections.abc import Callable, Mapping
+from pathlib import Path
 
 TOKEN_KEY = "agent-token-command"
 LOGIN_KEY = "agent-login"
@@ -25,6 +27,10 @@ PREFIX = "ghs_"
 TOKEN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN")
 # The command of `agent-token-command` signs and calls GitHub: it may take a while, never forever.
 TIMEOUT_SECONDS = 30.0
+# The other variables a GitHub client reads a token from: the agent has one token, the App's.
+OTHER_TOKEN_VARIABLES = (
+    "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GITHUB_PERSONAL_ACCESS_TOKEN",
+)
 # What a login may be: GitHub's own alphabet, and the `[bot]` suffix of an App. Nothing that could
 # end the line of a git identity or open an address (a space, a newline, `<`, `>`).
 LOGIN_FORM = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\[bot\])?")
@@ -188,3 +194,32 @@ def lookup_user_id(login: str, token: str, run: Gh = _run_gh) -> str:
     if not ID_FORM.fullmatch(answer.strip()):
         raise IdentityError(f"GitHub did not answer a numeric id for the `{LOGIN_KEY}` account")
     return answer.strip()
+
+
+def env_file(config: Mapping[str, list[str]], project: Path, timeout: float = TIMEOUT_SECONDS) -> str:
+    """The text of the `CLAUDE_ENV_FILE` of an agent: a fresh `GH_TOKEN` before each `Bash` command.
+
+    An installation token lives 60 minutes, and Claude Code runs this file ahead of each `Bash` command.
+    The file asks the command of `agent-token-command` for a token (in `project`, bounded by `timeout`
+    where `timeout(1)` exists) and exports it only when the command exits 0 and prints one line that
+    starts with `ghs_`. Otherwise `GH_TOKEN` stays what it was, the token of the launch: the gesture
+    fails on an expired token, and the human's token is never reached for. The other GitHub token
+    variables are unset. The text holds the command, never a token, and the file says nothing.
+    """
+    command = token_command(config)
+    inner = shlex.quote(f"cd {shlex.quote(str(project))} && {command}")
+    limit = shlex.quote(f"{timeout:g}")
+    others = " ".join(OTHER_TOKEN_VARIABLES)
+    return (
+        f"# forge, agent_identity.env_file: a fresh GH_TOKEN from the `{TOKEN_KEY}` key before each command.\n"
+        f"# The file holds the command and never a token.\n"
+        f"__forge_limit=\n"
+        f"if command -v timeout >/dev/null 2>&1; then __forge_limit='timeout '{limit}; fi\n"
+        f'if __forge_token="$($__forge_limit sh -c {inner} </dev/null 2>/dev/null)"; then\n'
+        f'  case "$__forge_token" in\n'
+        f"    *[[:space:]]*) ;;\n"
+        f'    {PREFIX}?*) export GH_TOKEN="$__forge_token" ;;\n'
+        f"  esac\n"
+        f"fi\n"
+        f"unset __forge_token __forge_limit {others}\n"
+    )
