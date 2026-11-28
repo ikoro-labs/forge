@@ -15,17 +15,27 @@ stop pass; the dispatcher's tick takes it there. The hook never loops and never 
 
 - a question that carries a `Rappel (question-default-delay)`, a subagent, a session the key
   `ignored-session` names behind a live dispatcher lock (its agent of the dispatcher is served by the
-  tick), and the ninth stop in a row (`STOP_CAP`, Claude Code's own cap) all pass;
+  tick), a session with a background task running (the `background_tasks` of the event: it is paused, not
+  done) and the ninth stop of a passage all pass;
+- the cap is absolute for a passage: the hook counts its own blocks in the transcript since the human's last
+  message (`STOP_CAP`, 8), a tool call in between resets nothing, and the blocks of another Stop hook are not
+  its blocks. The ninth stop passes and the output says the cap is reached. Claude Code's own cap (8 in a
+  row, reset at each tool call) is a second, looser bound; `stop_hook_active` is not read, because it is true
+  from the first continuation on and cannot tell the eighth block from the first;
 - the hook fails open: the key `question-default-delay` absent, a delay or a transcript that cannot be
   read, `gh` failing, an error of its own, and the stop passes. It exits 0 whatever happens.
 
-Only the Bash commands of the session are read (`gh issue edit` and `gh pr edit` with `--add-label`, and
-`gh api .../issues/<n>/labels` with a `labels[]=` field); a label set by another tool is not seen.
+Only the Bash commands of the session are read (`gh issue edit` and `gh pr edit` with `--add-label`, one or
+several numbers, behind a newline, `&&` or a variable assignment, and `gh api .../issues/<n>/labels` with a
+`labels[]=` field); a label set by another tool is not seen. A command aimed at another repository (`-R`,
+`--repo`, `GH_REPO=`) is not read: the hook asks `gh` about the project's own repository, where that number
+is another item. A `gh api` path or an item URL that names a repository is read as the project's own.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import sys
 import time
@@ -46,17 +56,25 @@ from utf8_stdio import use_utf8  # noqa: E402
 HOOK_TIMEOUT = 780  # seconds; the `timeout` of the entry in `hooks.json`
 MARGIN = 60  # seconds kept free before the hook's timeout
 POLL = 30  # seconds between two readings of the question
-STOP_CAP = 8  # blocks in a row Claude Code admits before it lets the session stop
+STOP_CAP = 8  # blocks of this hook in a passage, after which the stop passes
 FEEDBACK = "Stop hook feedback:"  # the first line of a Stop hook block, as the transcript keeps it
+OWN = "Blocked by the forge plugin (question_stop)"  # how the reason of this hook starts: the others' differ
 TRANSCRIPT_LIMIT = 16 * 1024 * 1024
 CAP_MESSAGE = (
-    f"question_stop: the cap of {STOP_CAP} Stop hook blocks in a row is reached; the stop passes with a question"
+    f"question_stop: the cap of {STOP_CAP} Stop hook blocks in this passage is reached; the stop passes with a question"
     " still unanswered. The dispatcher's tick, or the next session, takes it."
 )
 SCRIPT = Path(question_delay.__file__).resolve()
 OPERATORS = {";", "&&", "||", "|", "&", "(", ")"}
+SEPARATORS = ";&|()\n"  # the characters a word of operators is made of
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
 Runner = question_delay.Runner
+
+
+class TooLate(Exception):
+    """The hook's deadline is reached: it asks `gh` no more and lets the stop pass."""
+
 Answer = dict[str, str]  # `decision` and `reason`, or `systemMessage`
 
 
@@ -96,7 +114,8 @@ def tool_uses(entry: Mapping[str, object]) -> list[dict]:
 
 def segments(command: str) -> list[list[str]]:
     """The words of each simple command of a shell line; [] when the line cannot be split."""
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=SEPARATORS)
+    lexer.whitespace = " \t\r"  # a newline ends a command, as `;` does
     lexer.whitespace_split = True
     try:
         words = list(lexer)
@@ -104,7 +123,7 @@ def segments(command: str) -> list[list[str]]:
         return []
     found: list[list[str]] = [[]]
     for word in words:
-        if word in OPERATORS or set(word) <= set(";&|()"):
+        if word in OPERATORS or set(word) <= set(SEPARATORS):
             found.append([])
         else:
             found[-1].append(word)
@@ -116,16 +135,37 @@ def item_number(word: str) -> int | None:
     return int(tail) if tail.isdigit() else None
 
 
+def item_numbers(words: list[str]) -> list[int]:
+    """The tickets and pull requests a `gh ... edit` names: the words that are not a flag nor its value."""
+    found: list[int] = []
+    after_flag = False
+    for word in words:
+        if after_flag:
+            after_flag = False
+        elif word.startswith("-"):
+            after_flag = "=" not in word
+        elif (number := item_number(word)) is not None:
+            found.append(number)
+    return found
+
+
+def elsewhere(words: list[str]) -> bool:
+    """Whether a command is aimed at a repository of its own naming (`-R`, `--repo`, `GH_REPO=`)."""
+    return any(w == "--repo" or w.startswith(("-R", "--repo=", "GH_REPO=")) for w in words)
+
+
 def labels_added(command: str) -> dict[int, set[str]]:
     """The labels a shell line adds, by ticket or pull request number."""
     found: dict[int, set[str]] = {}
-    for words in segments(command):
-        if words[:1] != ["gh"]:
+    for line in segments(command):
+        skipped = next((i for i, word in enumerate(line) if not ASSIGNMENT.match(word)), len(line))
+        words = line[skipped:]
+        if words[:1] != ["gh"] or elsewhere(line):
             continue
-        number: int | None = None
+        numbers: list[int] = []
         labels: set[str] = set()
         if words[1:2] in (["issue"], ["pr"]) and words[2:3] == ["edit"]:
-            number = next((n for w in words[3:] if (n := item_number(w)) is not None), None)
+            numbers = item_numbers(words[3:])
             for position, word in enumerate(words):
                 if word == "--add-label" and position + 1 < len(words):
                     labels.update(part.strip() for part in words[position + 1].split(","))
@@ -135,30 +175,42 @@ def labels_added(command: str) -> dict[int, set[str]]:
             for word in words[2:]:
                 parts = word.rstrip("/").split("/")
                 if len(parts) >= 3 and parts[-1] == "labels" and parts[-3] == "issues" and parts[-2].isdigit():
-                    number = int(parts[-2])
+                    numbers = [int(parts[-2])]
             labels.update(
                 word.split("=", 1)[1].strip() for word in words[2:] if word.startswith("labels[]=")
             )
-        if number is not None and labels:
-            found.setdefault(number, set()).update(labels)
+        if labels:
+            for number in numbers:
+                found.setdefault(number, set()).update(labels)
     return found
 
 
-def feedback_text(entry: Mapping[str, object]) -> bool:
-    """Whether `entry` is what Claude Code writes after a Stop hook blocked the stop."""
+def own_block(entry: Mapping[str, object]) -> bool:
+    """Whether `entry` is what Claude Code writes after this hook blocked the stop. Every Stop hook's block is
+    written the same way (`Stop hook feedback:`, the hook's number, its reason); the reason says whose it is."""
     message = entry.get("message")
     content = message.get("content") if isinstance(message, dict) else None
-    return entry.get("type") == "user" and isinstance(content, str) and content.startswith(FEEDBACK)
+    return (
+        entry.get("type") == "user"
+        and isinstance(content, str)
+        and content.startswith(FEEDBACK)
+        and OWN in content
+    )
 
 
-def blocks_in_a_row(entries: list[dict]) -> int:
-    """The Stop hook blocks since the session's last tool call, which resets Claude Code's cap."""
-    count = 0
-    for entry in reversed(entries):
-        if tool_uses(entry):
-            break
-        count += feedback_text(entry)
-    return count
+def blocks_in_passage(entries: list[dict]) -> int:
+    """The blocks of this hook in `entries`: a tool call between two of them does not reset the count."""
+    return sum(own_block(entry) for entry in entries)
+
+
+def background_running(event: Mapping[str, object]) -> bool:
+    """Whether the event says a background task of the session is in flight. The array is documented (Claude Code
+    hooks, Stop input) as the in-flight tasks, empty when none; the field is absent when nothing is said. A shape
+    that is not a list is not understood: the hook fails open, and the stop passes."""
+    if "background_tasks" not in event:
+        return False
+    tasks = event["background_tasks"]
+    return not isinstance(tasks, list) or bool(tasks)
 
 
 def asked(entries: list[dict]) -> set[int]:
@@ -190,7 +242,7 @@ def instruction(question: question_delay.Question, delay_text: str, project: Pat
         f" <verdict-file> --item {question.number} --agent <staff-engineer|product-owner> --apply"
     )
     return (
-        f"Blocked by the forge plugin (question_stop): the {question.kind} #{question.number}, labeled"
+        f"{OWN}: the {question.kind} #{question.number}, labeled"
         f" {', '.join(f'`{label}`' for label in question.labels)} in this turn, has waited past"
         f" `question-default-delay` ({delay_text}). Do not stop on it. Ask its decider: `forge:staff-engineer`"
         " for a technical question, `forge:product-owner` for a product question (the decision matrix says which),"
@@ -230,8 +282,16 @@ def decide(
     run = run or factory_slo.run_command
     now = now or (lambda: datetime.now(timezone.utc))
     sleep = sleep or time.sleep
+    deadline = now() + timedelta(seconds=HOOK_TIMEOUT - MARGIN)
+
+    def bounded(argv: list[str], cwd: Path) -> str:
+        """`run`, until the deadline: a reading is several `gh` calls, and none starts too late."""
+        if now() >= deadline:
+            raise TooLate
+        return run(argv, cwd)
+
     path = event.get("transcript_path")
-    if not isinstance(path, str) or not path or event.get("agent_id"):
+    if not isinstance(path, str) or not path or event.get("agent_id") or background_running(event):
         return None
     project = project_root(event)
     if dispatcher_agent(event, project):
@@ -244,14 +304,13 @@ def decide(
     numbers = asked(entries)
     if not numbers:
         return None
-    capped = blocks_in_a_row(entries) >= STOP_CAP
-    deadline = now() + timedelta(seconds=HOOK_TIMEOUT - MARGIN)
+    capped = blocks_in_passage(entries) >= STOP_CAP
     while True:
-        dated = [
-            (moment, question)
-            for question in open_questions(project, run, numbers)
-            if (moment := question.due_at(delay)) is not None
-        ]
+        try:
+            waiting = open_questions(project, bounded, numbers)
+        except TooLate:
+            return None
+        dated = [(moment, question) for question in waiting if (moment := question.due_at(delay)) is not None]
         if not dated:
             return None
         current = now()
