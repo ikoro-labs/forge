@@ -347,19 +347,27 @@ def read_item(run: Runner, project: Path, number: int) -> dict:
     return item[0]
 
 
+def route_verdict(text: str, item: dict, agent: str, delay_text: str, run: Runner, project: Path, apply_it: bool) -> Plan:
+    """The plan a verdict gives for `item`, applied when `apply_it`; `OutputError` when the text holds no readable block.
+
+    The delay text is the caller's: `route` reads it in the working tree, the runner of the dispatcher in `origin/main`.
+    """
+    plan = plan_for(parse_output.parse_decider(text), item, agent, delay_text)
+    if apply_it:
+        apply(plan, run, project)
+    return plan
+
+
 def run_route(args: argparse.Namespace, run: Runner, now: datetime) -> int:
     loaded = load_delay(args.projet)
     if loaded is None:
         print(f"ROUTE: {ABSENT}")
         return 0
-    _, text = loaded
     try:
-        fields = parse_output.parse_decider(Path(args.verdict).read_text(encoding="utf-8"))
+        verdict = Path(args.verdict).read_text(encoding="utf-8")
+        plan = route_verdict(verdict, read_item(run, args.projet, args.item), args.agent, loaded[1], run, args.projet, args.apply)
     except (parse_output.OutputError, OSError, UnicodeDecodeError) as error:
         raise DelayError(f"le verdict de `{args.verdict}` ne se lit pas : {error}") from error
-    plan = plan_for(fields, read_item(run, args.projet, args.item), args.agent, text)
-    if args.apply:
-        apply(plan, run, args.projet)
     if args.json:
         print(json.dumps(plan.to_dict(args.apply), ensure_ascii=False, indent=2))
         return 0

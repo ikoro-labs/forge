@@ -50,7 +50,6 @@ import shlex
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
@@ -70,6 +69,7 @@ import guard_pr_cap  # noqa: E402  the tickets a PR cites
 import handoff_header  # noqa: E402  the main checkout the locks are keyed by
 import handoff_relay  # noqa: E402  the options of a process that outlives its starter
 import handoff_trigger  # noqa: E402  the folder of the host's state
+import parse_output  # noqa: E402  the reader of a decider's block
 import question_delay  # noqa: E402  its reader of a delay, and of the list of issues
 import sla  # noqa: E402  the order of the queue
 import usine  # noqa: E402  the reader of the keys
@@ -350,15 +350,15 @@ def decide(root: Path, number: int, decider: str, run: Runner, execute: Executor
         return DONE
     why, result = verdict_of(code, printed)
     try:
+        item = question_delay.read_item(run, root, number)
         if why is None:
-            with tempfile.TemporaryDirectory() as folder:
-                verdict = Path(folder) / "verdict.txt"
-                verdict.write_text(result, encoding="utf-8")
-                routed = question_delay.main(["route", str(root), str(verdict), "--item", str(number), "--agent", decider, "--apply"], run=run)
-            if routed != question_delay.WRONG_CALL:
-                return routed
-            why = "le verdict du décideur ne se lit pas"
-        question_delay.apply(question_delay.reminder(question_delay.read_item(run, root, number), why, delay_text), run, root)
+            try:
+                question_delay.route_verdict(result, item, decider, delay_text, run, root, True)
+            except parse_output.OutputError:
+                why = "le verdict du décideur ne se lit pas"
+            else:
+                return DONE
+        question_delay.apply(question_delay.reminder(item, why, delay_text), run, root)
     except (RuntimeError, ValueError) as error:
         print(f"QUESTION: gh en échec : {error}", file=sys.stderr)
         return GH_FAILED
