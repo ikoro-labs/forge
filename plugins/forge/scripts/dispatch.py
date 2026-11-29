@@ -40,6 +40,7 @@ Runner = Callable[[list[str], Path], str]
 TICK_KEY = "dispatch-tick"
 COMMAND_KEY = "dispatch-command"
 SLOTS_KEY = "agent-slots"
+AUTONOMY_KEY = "agent-autonomy"
 KEYS = (TICK_KEY, COMMAND_KEY, SLOTS_KEY)
 DONE = 0
 GH_FAILED = 1
@@ -83,6 +84,23 @@ def read_keys(config: dict[str, list[str]]) -> Keys:
     return Keys(slots, absent, faults)
 
 
+def autonomy_closed(config: dict[str, list[str]]) -> str | None:
+    """Why `agent-autonomy` does not open the launch, None when it is the one line `on`."""
+    values = config.get(AUTONOMY_KEY, [])
+    if not values:
+        return f"clé `{AUTONOMY_KEY}` absente sur origin/main"
+    if values != ["on"]:
+        lines = " ; ".join(f"`{value}`" for value in values)
+        return f"clé `{AUTONOMY_KEY}` : {lines}, la seule valeur qui l'ouvre est `on`"
+    return None
+
+
+def finish(project: Path, reason: str) -> int:
+    """The trace line of a tick that stops before any selection, and its code."""
+    dispatch_trace.write("tick", project, launched=0, reason=reason)
+    return DONE
+
+
 def tick(project: Path, run: Runner) -> int:
     """One tick on `project`, the code it exits with."""
     try:
@@ -98,8 +116,11 @@ def tick(project: Path, run: Runner) -> int:
     if keys.absent:
         for name in keys.absent:
             print(f"TICK: sans objet (clé `{name}` absente)")
-        dispatch_trace.write("tick", project, launched=0, reason="sans objet")
-        return DONE
+        return finish(project, "sans objet")
+    closed = autonomy_closed(config)
+    if closed is not None:
+        print(f"TICK: aucun agent lancé : {closed}")
+        return finish(project, "autonomy")
     return DONE
 
 

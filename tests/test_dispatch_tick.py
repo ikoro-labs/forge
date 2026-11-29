@@ -44,10 +44,12 @@ class Gh:
         return json.dumps(self.items)
 
 
-def world(autonomy: str = "on", slots: str = "2", tick: str | None = "5 min", command: str | None = "run-agent {ticket}") -> dict[Path, str]:
+def world(
+    autonomy: str | None = "on", slots: str = "2", tick: str | None = "5 min", command: str | None = "run-agent {ticket}"
+) -> dict[Path, str]:
     """The two files on `origin/main`: the guard file holds the keys that bound the agent, `usine.md` the free one."""
     guard = (entry("dispatch-command", command) if command is not None else "") + entry("agent-slots", slots)
-    guard += entry("agent-autonomy", autonomy)
+    guard += entry("agent-autonomy", autonomy) if autonomy is not None else ""
     return {GUARD_PATH: guard, USINE: entry("dispatch-tick", tick) if tick is not None else "# Usine\n"}
 
 
@@ -147,6 +149,41 @@ class KeysUnreadable(TickCase):
         self.assertEqual(code, 2, out + err)
         self.assertIn("docs/agents/usine", err)
         self.assertEqual(gh.calls, [])
+
+
+class AutonomyClosed(TickCase):
+    def assert_closed(self, on_main: dict[Path, str], in_tree: dict[Path, str] | None = None) -> str:
+        with project(on_main, in_tree) as where:
+            code, out, err, gh = self.tick(where)
+            trace = self.trace()
+        self.assertEqual(code, 0, err)
+        self.assertIn("aucun agent lancé", out)
+        self.assertEqual(gh.calls, [])
+        self.assertEqual([(line["event"], line.get("reason"), line["launched"]) for line in trace], [("tick", "autonomy", 0)])
+        return out
+
+    def test_a44_autonomy_absent_launches_nothing_and_says_why(self) -> None:
+        """F-0003 A44: no `agent-autonomy` line on `origin/main`."""
+        out = self.assert_closed(world(autonomy=None))
+        self.assertIn("clé `agent-autonomy` absente sur origin/main", out)
+
+    def test_a44_autonomy_other_than_on_launches_nothing_and_quotes_the_line(self) -> None:
+        """F-0003 A44: `off`, and `ON` (the only value is `on`), each named."""
+        for value in ("off", "ON"):
+            with self.subTest(value=value):
+                out = self.assert_closed(world(autonomy=value))
+                self.assertIn(f"clé `agent-autonomy` : `{value}`", out)
+
+    def test_a44_autonomy_repeated_launches_nothing(self) -> None:
+        """F-0003 A44 and G1: two lines, even two `on`, are not the one line that opens autonomy."""
+        twice = world()
+        twice[GUARD_PATH] += entry("agent-autonomy", "on")
+        out = self.assert_closed(twice)
+        self.assertIn("`on` ; `on`", out)
+
+    def test_a44_autonomy_is_read_on_origin_main_not_in_the_working_tree(self) -> None:
+        """F-0003 A44 and A7: an agent that writes `on` in its tree does not open autonomy before the merge."""
+        self.assert_closed(world(autonomy="off"), in_tree={GUARD_PATH: world(autonomy="on")[GUARD_PATH]})
 
 
 if __name__ == "__main__":
