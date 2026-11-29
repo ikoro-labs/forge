@@ -80,6 +80,7 @@ from typing import NamedTuple, NoReturn
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
 
 import bounded_run  # noqa: E402  the bounded launcher of ticket #66, next to this script
+import ci_wait  # noqa: E402  reads `gh pr checks` here; hooks/guard_git.py runs its own
 import usine  # noqa: E402  the reader of `usine.md`, found through the `sys.path` set above
 
 REPO_KEY, COMMAND_KEY, BUDGET_KEY, LIMITS_KEY = "e2e-repo", "e2e-command", "e2e-budget-usd", "run-limits"
@@ -91,7 +92,6 @@ REQUIRED_MARKERS = ("plugin", "budget")
 MARKERS = (*REQUIRED_MARKERS, "feature", "ticket", "base")
 WRONG_CALL = 2
 
-GREEN = ("pass", "skipping")  # the buckets of `gh pr checks` that do not fail the trial
 FEATURE = "F-9999"
 LABEL = "ready-for-agent"
 IDENTITY = ("-c", "user.name=forge-e2e", "-c", "user.email=forge-e2e@users.noreply.github.com", "-c", "commit.gpgsign=false")
@@ -320,17 +320,11 @@ class Trial:
         return latest["number"]
 
     def read_checks(self) -> list[dict]:
-        """The checks of the judged pull request, `name` and `bucket` each, as `gh` rates them."""
-        done = subprocess.run(
-            ["gh", "pr", "checks", str(self.pr), "--json", "name,bucket", "--repo", self.repo],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-        )
+        """The checks of the judged pull request, `name` and `bucket` each, as `ci_wait` reads them."""
         try:
-            return json.loads(done.stdout)
-        except ValueError:
-            if "no checks reported" in done.stderr:
-                return []  # gh exits non-zero while a pull request has no check; the JSON alone judges
-            raise Failure("checks", f"`gh pr checks` n'a pas rendu du JSON : {done.stderr.strip()[:200]}") from None
+            return ci_wait.read_checks(str(self.pr), repo=self.repo)
+        except ci_wait.Unreadable as error:
+            raise Failure("checks", str(error)) from None
 
     def wait_green(self, wait: int, poll: float) -> int:
         """The number of checks once all are green; the checks still running are awaited, up to `wait` seconds."""
@@ -339,7 +333,7 @@ class Trial:
             found = self.read_checks()
             if not found:
                 raise Failure("checks", f"aucun check n'est rapporté sur la PR #{self.pr} : rien ne dit qu'elle est verte")
-            red = [item["name"] for item in found if item["bucket"] not in (*GREEN, "pending")]
+            red = [item["name"] for item in found if item["bucket"] not in (*ci_wait.GREEN, "pending")]
             if red:
                 raise Failure("checks", f"checks rouges sur la PR #{self.pr} : {', '.join(red)}")
             running = [item["name"] for item in found if item["bucket"] == "pending"]

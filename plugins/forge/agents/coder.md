@@ -27,8 +27,8 @@ devines pas de valeur.
 - le ou les points déjà livrés par une première PR, si le ticket est réparti sur deux ;
 - en **mode sync**, la PR à remettre à jour : tu ne codes pas le ticket, tu suis la section
   « Mode sync » et seulement elle ;
-- en **mode correction**, la PR et le verdict `REJECT` du tour 1 : tu suis la section « Mode
-  correction » et seulement elle.
+- en **mode correction**, la PR et le verdict `REJECT` du tour 1, ou les noms des checks rouges de
+  la CI : tu suis la section « Mode correction » et seulement elle.
 
 D'autres coders travaillent peut-être en même temps sur d'autres tickets, depuis la même base. Tu
 ne touches ni à leurs branches ni à leurs worktrees. Tu travailles dans le worktree où tu as été
@@ -147,7 +147,13 @@ lançant. Charge aussi le skill de chaque domaine que le ticket touche, parmi ce
 
 ## 4. Vérifier comme la CI
 
-Lance chaque commande de la clé `ci-replay`, puis les suites des contextes touchés.
+**Avec la clé `required-contexts`**, la CI joue la suite complète, pas toi. Lance, par le lanceur borné
+ci-dessous, les tests que tu ajoutes ou modifies et ceux des fichiers que tu touches, jamais la suite
+complète : une commande de `ci-replay` qui la joue se limite à ces fichiers de test. Lance ensuite chaque
+commande de la clé `ci-replay-light` ; clé absente, « sans objet (clé `ci-replay-light` absente) », et
+tu n'en tires aucune de `ci-replay`. Tu n'attends jamais la CI.
+
+**Sans la clé `required-contexts`**, lance chaque commande de la clé `ci-replay`, puis les suites des contextes touchés.
 
 **Toute suite et toute sonde se lance par le lanceur borné**, celles de la boucle rouge puis verte
 du §3 comprises : `uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/scripts/bounded_run.py" -- <commande>`.
@@ -220,6 +226,10 @@ seul le garde, en laissant passer ta PR, dit qu'elle l'est.
    - le **rayon d'impact** : un mot (aucun, local, consommateurs...) puis une phrase sur ce que la
      fusion peut toucher chez les consommateurs.
 
+Avec la clé `required-contexts`, rends ta sortie dès la PR ouverte (ou poussée, en mode sync ou
+correction) : tu n'attends jamais la CI, ni par `gh pr checks --watch`, ni par `gh run watch`, ni par une
+boucle. `/forge:qc` l'attend sans modèle, par `scripts/ci_wait.py`, et te rappelle sur un check rouge.
+
 ## Mode sync
 
 La base a bougé depuis l'ouverture de la PR : une autre PR y a fusionné. Tu remets la branche à jour
@@ -240,8 +250,9 @@ pour que la revue mesure le head qui fusionnera.
    deux côtés survit, avec sa définition entière ; relis la section après résolution. Un conflit
    dans du code se résout en faisant tenir les critères des deux tickets, preuves à l'appui. Un
    conflit que tu ne sais pas résoudre sans trancher une question de la spec : `BLOCKED`.
-4. Rejoue l'étape 4 entière, taille comprise : la fusion de la base ne compte pas dans la taille,
-   mais une résolution qui ajoute des lignes, si.
+4. Rejoue l'étape 4, taille comprise (avec `required-contexts`, les tests des fichiers que la PR et la
+   résolution touchent) : la fusion de la base ne compte pas dans la taille, mais une résolution qui ajoute
+   des lignes, si.
 5. `git push origin HEAD:<branche de la PR>` (sans `-f` : la fusion descend du head poussé, la
    poussée est une avance rapide), puis ajoute à la section **Preuves** de la PR une ligne
    `Synchronisée avec <base> à <sha> : conflits dans <fichiers>, ou aucun` (`gh pr edit <n> --body-file`).
@@ -260,11 +271,17 @@ revue.
    l'étape 2.
 2. Pour chaque `BLOCKER` : le test qui reproduit son scénario d'échec d'abord, rouge, puis la
    correction. **Preuves** recopie la sortie rouge de ce test avec la raison de l'échec.
-3. Rejoue l'étape 4 entière, taille comprise.
+3. Rejoue l'étape 4, taille comprise (avec `required-contexts`, ses tests ciblés).
 4. `git push origin HEAD:<branche de la PR>`, sans `-f`.
 
-Sortie : la forme `RESULT: PR`, avec en `NOTES` chaque `BLOCKER` et sa correction. Un `BLOCKER` que
-tu ne sais pas corriger sans trancher une question de la spec : `BLOCKED`.
+**Checks rouges de la CI.** Lancé avec les noms des checks rouges au lieu d'un verdict, tu corriges ces
+checks, et eux seuls. Lis le journal de chacun (`gh pr checks <n> --json name,link`, puis
+`gh run view <id> --log-failed`), reproduis l'échec par un test ou la commande du check, rouge d'abord, puis
+corrige, et suis les étapes 1, 3 et 4 ci-dessus. Aucun verdict n'est en jeu et aucun tour de revue n'est
+consommé. Un check que rien dans la PR n'explique : `FAILED`, avec son journal.
+
+Sortie : la forme `RESULT: PR`, avec en `NOTES` chaque `BLOCKER`, ou chaque check rouge, et sa correction.
+Un `BLOCKER` que tu ne sais pas corriger sans trancher une question de la spec : `BLOCKED`.
 
 ## Ce que tu ne fais jamais
 
