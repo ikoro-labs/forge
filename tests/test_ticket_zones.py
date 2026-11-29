@@ -14,6 +14,8 @@ key and run by the script (the `subprocess.run` edge). The rules of the skills a
 neighbouring content tests (`test_ticket_size_max.py`) read them.
 """
 
+import contextlib
+import io
 import json
 import shlex
 import subprocess
@@ -21,6 +23,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import support
 import zone_labels
@@ -80,13 +83,13 @@ def key(name: str, value: str) -> str:
 
 
 def run_main(argv: list[str], gh: FakeGh) -> tuple[int, str]:
-    """The exit code and the standard output of `zone_labels.main(argv)`, with `gh` replaced by `gh`."""
-    import contextlib
-    import io
-
+    """The exit code and the output (standard, then error) of `zone_labels.main(argv)`, with `gh` replaced by `gh`."""
     out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        code = zone_labels.main(argv, run=gh)
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        try:
+            code = zone_labels.main(argv, run=gh)
+        except SystemExit as error:  # argparse: an unknown subcommand or option
+            code = int(error.code) if isinstance(error.code, int) else 1
     return code, out.getvalue()
 
 
@@ -173,3 +176,124 @@ class TheSkillAndTheTemplateSayIt(unittest.TestCase):
 def quoted_python(code: str) -> str:
     """A `zone-command` that runs `code` with the path as the one argument that follows."""
     return f"{shlex.quote(sys.executable)} -c {shlex.quote(code)} {{path}}"
+
+
+CLASSIFY = (
+    "import sys; path = sys.argv[1]; "
+    "print('docs' if path.startswith('docs/') else 'hooks' if path.startswith('plugins/forge/hooks/') else '')"
+)
+# Writes the arguments it received to `seen.json` in its directory (the project's root) and prints `ok`.
+RECORD = "import sys, json; open('seen.json', 'w').write(json.dumps(sys.argv[1:])); print('ok')"
+FEATURE_BUILD = support.PLUGIN / "skills" / "feature-build" / "SKILL.md"
+
+
+def run_pr(root: Path, gh: FakeGh, command: str, *zones: str) -> tuple[int, str]:
+    """`zone_labels.py pr 9 --apply` on a project that declares `zones` and the `zone-command` `command`."""
+    usine = project(root, *(key(ZONES, zone) for zone in zones), key(COMMAND, command))
+    return run_main(["pr", "9", "--root", str(root), "--usine", str(usine), "--apply"], gh)
+
+
+class ThePullRequestGetsTheZonesOfItsRealFiles(unittest.TestCase):
+    def test_a77_the_labels_are_those_of_the_changed_files_even_when_the_ticket_had_others(self) -> None:
+        """F-0003 A77: `docs/` and a hook change give `zone:docs` and `zone:hooks`; the ticket's `zone:tests` is neither added nor removed."""
+        gh = FakeGh(files=("docs/a.md", "plugins/forge/hooks/x.py", "README.md"), held=("zone:tests",))
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out = run_pr(Path(tmp), gh, quoted_python(CLASSIFY), "docs", "hooks", "tests")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(gh.created(), ["zone:docs", "zone:hooks"])
+        self.assertEqual(gh.posted(), ["zone:docs", "zone:hooks"])
+        self.assertFalse([call for call in gh.calls if "DELETE" in call], "no script removes a zone label")
+
+    def test_a77_a_label_the_pull_request_already_holds_is_not_posted_again(self) -> None:
+        """F-0003 A77: the pull request holds `zone:docs` already, so only the new zone is posted."""
+        gh = FakeGh(files=("docs/a.md", "plugins/forge/hooks/x.py"), held=("zone:docs",), labels=("zone:docs",))
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out = run_pr(Path(tmp), gh, quoted_python(CLASSIFY), "docs", "hooks")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(gh.posted(), ["zone:hooks"])
+
+    def test_a77_a_zone_the_command_prints_outside_the_list_is_refused_and_nothing_is_created_or_posted(self) -> None:
+        """F-0003 A77: the command prints `hooks`, absent from `zones`: exit 2, the file and the zone are named, nothing is written."""
+        gh = FakeGh(files=("docs/a.md", "plugins/forge/hooks/x.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out = run_pr(Path(tmp), gh, quoted_python(CLASSIFY), "docs")
+        self.assertEqual(code, 2)
+        self.assertIn("REFUSEE: hooks", out)
+        self.assertIn("plugins/forge/hooks/x.py", out)
+        self.assertEqual(gh.created() + gh.posted(), [])
+
+    def test_a77_a_command_that_fails_posts_nothing(self) -> None:
+        """F-0003 A77: the command exits 1 on a file: the script exits 1 and writes no label."""
+        failing = quoted_python("import sys; sys.exit(1)")
+        gh = FakeGh(files=("docs/a.md",))
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out = run_pr(Path(tmp), gh, failing, "docs")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(gh.created() + gh.posted(), [])
+
+    def test_a77_a_command_that_does_not_finish_in_time_posts_nothing(self) -> None:
+        """F-0003 A77: the command sleeps past the timeout: the script exits 1 and writes no label."""
+        slow = quoted_python("import time; time.sleep(30)")
+        gh = FakeGh(files=("docs/a.md",))
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(zone_labels, "COMMAND_TIMEOUT_SECONDS", 1):
+            code, out = run_pr(Path(tmp), gh, slow, "docs")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(gh.created() + gh.posted(), [])
+
+    def test_a77_a_command_without_the_path_placeholder_fails(self) -> None:
+        """F-0003 A77: a `zone-command` without `{path}` cannot classify a file: exit 2, no `gh` call."""
+        gh = FakeGh(files=("docs/a.md",))
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out = run_pr(Path(tmp), gh, "echo docs", "docs")
+        self.assertEqual(code, 2, out)
+        self.assertIn("{path}", out)
+        self.assertEqual(gh.calls, [])
+
+
+class AFileNameNeverChangesTheCommand(unittest.TestCase):
+    NAMES = (
+        "a b.py", "q\"uote'.py", "semi;colon.py", "$(touch pwned).py", "`touch pwned`.py", "x && touch pwned.py",
+        "star*.py", "{path}.py",
+    )
+
+    def test_a77_the_path_is_one_argument_and_no_shell_reads_it(self) -> None:
+        """F-0003 A77: a name with spaces, quotes, `;`, `$()`, backticks or `&&` reaches the command as the one argument it is, and runs nothing."""
+        for name in self.NAMES:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                gh = FakeGh(files=(name,))
+                code, out = run_pr(root, gh, quoted_python(RECORD), "ok")
+                self.assertEqual(code, 0, out)
+                self.assertEqual(json.loads((root / "seen.json").read_text(encoding="utf-8")), [name])
+                self.assertEqual(gh.posted(), ["zone:ok"])
+                self.assertFalse((root / "pwned").exists())
+
+    def test_a77_a_name_with_a_leading_dash_reaches_the_command_as_a_path_not_as_an_option(self) -> None:
+        """F-0003 A77: `-rf` is handed over as `./-rf`, still one argument."""
+        gh = FakeGh(files=("-rf",))
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out = run_pr(Path(tmp), gh, quoted_python(RECORD), "ok")
+            seen = json.loads((Path(tmp) / "seen.json").read_text(encoding="utf-8"))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(seen, ["./-rf"])
+        self.assertEqual(gh.posted(), ["zone:ok"])
+
+
+class TheFactoryRunsItAfterThePullRequestOpens(unittest.TestCase):
+    def test_a77_feature_build_labels_the_pull_request_after_the_coder_returns_it(self) -> None:
+        """F-0003 A77: the `RESULT: PR` step of `feature-build` runs `zone_labels.py pr`, names `zone-command`, and never creates a zone outside the list."""
+        step = flat(FEATURE_BUILD.read_text(encoding="utf-8").split("- `RESULT: PR` :", 1)[1].split("- `RESULT: BLOCKED` :", 1)[0])
+        for phrase in ("`zone_labels.py pr`", f"`{COMMAND}`", "fichiers réels", "jamais créée"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, step)
+
+    def test_a77_the_template_holds_the_zone_command_key_with_its_placeholder(self) -> None:
+        """F-0003 A77: `templates/usine.md` has one `zone-command` line with `{path}`, and its paragraph says the path is one argument."""
+        template = TEMPLATE.read_text(encoding="utf-8")
+        values = parse(template)[COMMAND]
+        self.assertEqual(len(values), 1)
+        self.assertIn("{path}", values[0])
+        paragraph = flat(template.split(f"- `{COMMAND}` :", 1)[0].rstrip().rsplit("\n\n", 1)[-1])
+        for phrase in (f"`{COMMAND}`", "un seul argument", "jamais par un shell"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, paragraph)

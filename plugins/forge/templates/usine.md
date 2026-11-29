@@ -205,6 +205,18 @@ libre, dans `usine.md`. Sans la clé `zones`, aucune étiquette de zone n'est po
 
 - `zones` : `<zone>`
 
+La commande qui range un fichier dans une zone, une seule ligne, avec l'emplacement `{path}` : `/forge:feature-build`
+la lance pour chaque fichier changé d'une PR ouverte, et la commande imprime une zone par ligne (rien pour un
+fichier hors de toute zone). La PR reçoit l'étiquette `zone:<zone>` de ses fichiers réels, même quand elles
+diffèrent de celles du ticket. Le chemin du fichier est donné en un seul argument, jamais par un shell : un nom
+avec des espaces, des guillemets ou un `;` ne change pas la commande, et un nom qui commence par un tiret est
+remis sous la forme `./-nom`. Une zone imprimée qui n'est pas dans `zones` est refusée, jamais créée. Une ligne
+répétée fait échouer la commande qui lit la clé, et sans la clé `zone-command`, aucune étiquette de zone n'est
+posée : « sans objet (clé `zone-command` absente) », aucune valeur par défaut. La clé est libre, dans
+`usine.md`.
+
+- `zone-command` : `<python scripts/zone.py {path}>`
+
 Les règles git du projet : nommage des branches, format des commits, ligne d'attribution.
 
 - `git-rules` : `<.claude/rules/git.md>`

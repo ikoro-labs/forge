@@ -37,7 +37,7 @@ FREE_KEYS = frozenset(
         "shared-resource", "size-check", "sla", "slo-issue", "slo-review-date", "source-author",
         "speed-label", "stack", "test-path", "test-skill", "ticket-size-max", "ticket-skill", "trace-check", "trace-replay",
         "trimmed-command", "ui-forbidden-word", "ui-labels", "validation-cases",
-        "zones",
+        "zone-command", "zones",
     }
 )  # fmt: skip
 

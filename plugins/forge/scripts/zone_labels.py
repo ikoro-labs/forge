@@ -1,16 +1,27 @@
 """The `zone:<zone>` labels of a ticket and of a pull request.
 
     python zone_labels.py ticket <n> --zone <zone> [--zone <zone> ...] [--root DIR] [--usine FILE] [--apply]
+    python zone_labels.py pr <n> [--root DIR] [--usine FILE] [--apply]
 
 `ticket` is what the cut of `forge:feature-design` runs once a ticket is published: the zones the ticket
 touches, each one a value of the key `zones` of `docs/agents/usine.md` (one zone per line). Each zone becomes
 the label `zone:<zone>` on the ticket `<n>`, created first when the repository lacks it.
 
-A zone outside the key is refused: the line `REFUSEE: <zone> ...` is printed, the exit code is 2, and nothing
-is created or posted, the valid zones of the same call included. A label is created only for a value of `zones`.
-No script removes a `zone:` label. Nothing is written without `--apply`; the labels to post are printed
-(`A POSER: #<n> zone:<zone>`), and `POSEE: ...` once posted. Every call to `gh` is an argument list, never a
-shell string: a zone is one argument and cannot change the command. The exit code is 1 when `gh` fails. The
+`pr` is what `forge:feature-build` runs once a coder returns a pull request: it lists the files the pull
+request `<n>` changes (`gh api .../pulls/<n>/files`), runs the key `zone-command` on each one, and posts the
+`zone:` labels of the zones the command prints, the files' real zones, whatever the ticket's were. The key
+is one line, a command with the placeholder `{path}`; it is split as a POSIX shell would split it and then run
+without a shell, `{path}` replaced inside its argument by the file's path, which stays one argument whatever
+it holds (a path that starts with `-` is handed over as `./-...`, so that it is never an option). The command
+prints one zone per line, or nothing for a file that belongs to none; it runs from `--root` and has
+`COMMAND_TIMEOUT_SECONDS` to finish.
+
+A zone outside the key `zones`, given to `ticket` or printed by the command, is refused: the line
+`REFUSEE: <zone> ...` is printed, the exit code is 2, and nothing is created or posted, the valid zones of the
+same call included. A label is created only for a value of `zones`. No script removes a `zone:` label. Nothing
+is written without `--apply`; the labels to post are printed (`A POSER: #<n> zone:<zone>`), and
+`POSEE: ...` once posted. Every call to `gh` is an argument list, never a shell string: a zone is one argument
+and cannot change the command. The exit code is 1 when `gh` or the command fails or runs out of time. The
 standard library only.
 """
 
@@ -18,6 +29,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -25,17 +38,22 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
 
-import factory_slo  # noqa: E402  its `gh` runner
+import factory_slo  # noqa: E402  its `gh` runner, its reader of paginated JSON and of an item's labels
 import usine  # noqa: E402  the reader of `usine.md`
 
 Runner = Callable[[list[str], Path], str]
 
 ZONES_KEY = "zones"
+COMMAND_KEY = "zone-command"
+PLACEHOLDER = "{path}"
 PREFIX = "zone:"
 DESCRIPTION = "Zone du code touchée (clé zones)"
 ISSUES = "repos/{owner}/{repo}/issues"
+PULLS = "repos/{owner}/{repo}/pulls"
+# The bound of one run of `zone-command` on one file, a limit of this script and not a value of a key.
+COMMAND_TIMEOUT_SECONDS = 30
 WRONG_CALL = 2
-GH_FAILED = 1
+FAILED = 1
 
 
 class ZoneError(ValueError):
@@ -66,6 +84,8 @@ def post_labels(zones: list[str], number: int, apply: bool, run: Runner, root: P
         for label in labels:
             print(f"A POSER: #{number} {label}")
         return
+    if not labels:
+        return
     listed = json.loads(run(["gh", "label", "list", "--limit", "1000", "--json", "name"], root) or "[]")
     existing = {str(item.get("name")) for item in listed if isinstance(item, dict)}
     for label in labels:
@@ -77,6 +97,40 @@ def post_labels(zones: list[str], number: int, apply: bool, run: Runner, root: P
     run(argv, root)
     for label in labels:
         print(f"POSEE: #{number} {label}")
+
+
+def command_argv(template: str, path: str) -> list[str]:
+    """The argument list of `zone-command` for `path`: the template split, `{path}` replaced in each argument.
+
+    No shell reads the result. The replacement happens once, in the arguments of the template, so a path that
+    holds `{path}` is not expanded again; a path that starts with `-` becomes `./-...`.
+    """
+    try:
+        tokens = shlex.split(template)
+    except ValueError as error:
+        raise ZoneError(f"`{COMMAND_KEY}` : la ligne ne se découpe pas ({error})") from error
+    if not any(PLACEHOLDER in token for token in tokens):
+        raise ZoneError(f"`{COMMAND_KEY}` : `{PLACEHOLDER}` manque dans la commande `{template}`")
+    given = f"./{path}" if path.startswith("-") else path
+    return [token.replace(PLACEHOLDER, given) for token in tokens]
+
+
+def zones_printed(argv: list[str], path: str, root: Path) -> list[str]:
+    """The zones `zone-command` prints for `path`, one per line; RuntimeError when it fails or is too slow."""
+    try:
+        done = subprocess.run(  # no shell: an argument list built by `command_argv`
+            argv, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            stdin=subprocess.DEVNULL, timeout=COMMAND_TIMEOUT_SECONDS, check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(f"`{COMMAND_KEY}` n'a pas fini en {COMMAND_TIMEOUT_SECONDS} s sur {path}") from error
+    except (OSError, ValueError) as error:
+        raise RuntimeError(f"`{COMMAND_KEY}` n'a pas pu tourner sur {path} : {error}") from error
+    if done.returncode != 0:
+        raise RuntimeError(
+            f"`{COMMAND_KEY}` a échoué sur {path} (code {done.returncode}) : {done.stderr.strip()[:300]}"
+        )
+    return [line.strip() for line in done.stdout.splitlines() if line.strip()]
 
 
 def run_ticket(args: argparse.Namespace, run: Runner) -> int:
@@ -91,6 +145,35 @@ def run_ticket(args: argparse.Namespace, run: Runner) -> int:
     return 0
 
 
+def run_pr(args: argparse.Namespace, run: Runner) -> int:
+    root = Path(args.root)
+    config = load_config(args.usine, root)
+    allowed = zones_of(config)
+    template = (config.get(COMMAND_KEY) or [""])[0]
+    command_argv(template, "")  # the template is checked before any file is read
+    listed = factory_slo.parse_stream(run(["gh", "api", "--paginate", f"{PULLS}/{args.number}/files"], root))
+    paths = list(dict.fromkeys(str(item["filename"]) for item in listed if isinstance(item, dict) and "filename" in item))
+    found: dict[str, list[str]] = {}
+    for path in paths:
+        for zone in zones_printed(command_argv(template, path), path, root):
+            found.setdefault(zone, []).append(path)
+    refused = [zone for zone in found if zone not in allowed]
+    for zone in refused:
+        print(
+            f"REFUSEE: {zone} : imprimée par `{COMMAND_KEY}` pour {', '.join(found[zone])}, "
+            f"hors de la clé `{ZONES_KEY}`, l'étiquette n'est pas créée"
+        )
+    if refused:
+        return WRONG_CALL
+    if not found:
+        print(f"AUCUNE: #{args.number} : aucun fichier changé ne tombe dans une zone")
+        return 0
+    item = factory_slo.parse_stream(run(["gh", "api", f"{ISSUES}/{args.number}"], root))
+    held = factory_slo.label_names(item[0]) if item and isinstance(item[0], dict) else set()
+    post_labels([zone for zone in found if label_of(zone) not in held], args.number, args.apply, run, root)
+    return 0
+
+
 def main(argv: list[str] | None = None, run: Runner | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -100,20 +183,22 @@ def main(argv: list[str] | None = None, run: Runner | None = None) -> int:
     ticket = commands.add_parser("ticket", help="the zone labels of a published ticket")
     ticket.add_argument("number", type=int)
     ticket.add_argument("--zone", action="append", required=True, help="a zone the ticket touches")
-    for sub in (ticket,):
+    pull = commands.add_parser("pr", help="the zone labels of the files a pull request changes")
+    pull.add_argument("number", type=int)
+    for sub in (ticket, pull):
         sub.add_argument("--root", default=".", help="the project (default: the current directory)")
         sub.add_argument("--usine", help="the usine.md to read, as it is")
         sub.add_argument("--apply", action="store_true", help="create the missing labels and post them")
     args = parser.parse_args(argv)
     runner = run or factory_slo.run_command
     try:
-        return run_ticket(args, runner)
+        return (run_ticket if args.command == "ticket" else run_pr)(args, runner)
     except ZoneError as error:
         print(f"zone_labels: {error}", file=sys.stderr)
         return WRONG_CALL
-    except RuntimeError as error:
+    except (RuntimeError, ValueError) as error:  # `gh` failed, or printed what is not JSON
         print(f"zone_labels: {error}", file=sys.stderr)
-        return GH_FAILED
+        return FAILED
 
 
 if __name__ == "__main__":
