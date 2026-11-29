@@ -19,7 +19,7 @@ FREE_KEYS = frozenset(
     {
         "agent-cache-dir", "architecture-check", "baselines", "browser-drive", "ci-replay",
         "ci-replay-light",
-        "completion-column", "computer-use-host", "decision-matrix", "dependency-min-age", "doc-cap",
+        "completion-column", "computer-use-host", "decision-matrix", "dependency-min-age", "dispatch-tick", "doc-cap",
         "doc-frontmatter", "doc-index", "domain-arbiter", "domain-owner", "domain-rules",
         "domain-skill", "e2e-budget-usd", "e2e-command", "e2e-repo", "em-dash-allowances",
         "entry-gate", "feature-catalog-command", "feature-dir", "feature-gate", "feature-state",

@@ -115,8 +115,10 @@ bornent, protégées (elles disent ce que l'usine lance sans l'humain, et combie
 lui-même lui laisserait choisir sa commande). `dispatch-command` : une ligne, le gabarit de la commande qui lance
 un agent, avec les champs `{feature}`, `{ticket}` et `{name}`. `dispatch-relaunch-cap` : le nombre de relances
 d'un même ticket, un entier, sur une ligne. `agent-slots` : le nombre d'agents lancés en même temps, un entier
-supérieur à 0, sur une ligne. Aucun script ne les lit dans cette version : elles sont déclarées protégées avant
-d'être lues. Chacune absente rendra « sans objet (clé `<nom>` absente) », sans valeur par défaut.
+supérieur à 0, sur une ligne. `dispatch.py tick` lit `dispatch-command` (une ligne, non vide) et `agent-slots`
+(une ligne, un entier supérieur à 0), tels que `origin/main` les tient ; aucun script ne lit encore
+`dispatch-relaunch-cap`, déclarée protégée avant d'être lue. Chacune absente rend « sans objet (clé `<nom>`
+absente) », sans valeur par défaut ; une ligne répétée, vide ou illisible fait sortir le tick en code 2.
 
 - `dispatch-command` : `<gabarit de la commande de lancement, avec {feature}, {ticket} et {name}>`
 - `dispatch-relaunch-cap` : `<nombre de relances par ticket, un entier>`
@@ -683,6 +685,14 @@ registre laissent la session listée. Sans la clé, « sans objet (clé `ignored
 session n'est écartée, la sortie est celle d'avant.
 
 - `ignored-session` : `<nom de session ou préfixe*>`
+
+La période du minuteur du poste qui lance `dispatch.py tick <projet>` : un nombre au-dessus de 0 suivi de `min`,
+`h` ou `j`, sur une ligne, dans les unités de `question-default-delay`. C'est la clé qui dit qu'un projet a un
+répartiteur : `dispatch.py tick` n'en lit que la présence et la forme, c'est le minuteur du poste qui s'en
+sert pour sa période. Sans la clé, « sans objet (clé `dispatch-tick` absente) » : le tick ne lance rien, sort en
+code 0, et le projet garde la session longue. Une ligne répétée ou un délai illisible le fait sortir en code 2.
+
+- `dispatch-tick` : `<5 min>`
 
 Les sessions voisines à consulter avant de proposer un levier (une amélioration, une optimisation, une
 suite), une par ligne. `guard_ticket_budget` refuse un ticket dont le corps porte une ligne `Lever:` sans
