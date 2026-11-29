@@ -494,6 +494,14 @@ class Ticking(ClaimCase):
             self.assertFalse(lock_path(Path(os.path.realpath(where)), "q-12").exists())
         self.assertEqual(gh.sent, [])
 
+    def test_d_a_lock_file_that_no_ticket_number_names_is_not_a_decider_lock_and_stays(self) -> None:
+        """F-0003 (letter d): `q-abc.json` is nobody's decider: the tick neither reads a ticket for it nor frees it."""
+        with project(qworld()) as where:
+            self.put_lock(where, "q-abc")
+            code, out, err, gh = self.tick(where, self.gh_of(self.question()))
+            self.assertTrue(lock_path(Path(os.path.realpath(where)), "q-abc").exists())
+        self.assertEqual((code, gh.sent), (0, []), err)
+
     def test_a46_a_runner_that_cannot_be_started_or_attached_is_undone_and_the_tick_exits_1(self) -> None:
         """F-0003 A46 as for an agent: the launch fails, or the lock is gone when the pid is attached: no lock, the pid stopped."""
         dead, agent = self.dead_pid(), self.agent_pid()
