@@ -17,6 +17,7 @@ from unittest import mock
 
 import support  # noqa: F401  (puts the plugin's hooks and scripts on the import path)
 from test_dispatch_claim import ClaimCase, claimed
+from test_dispatch_questions import qworld
 from test_dispatch_tick import Gh, Launch, selected, ticket, world
 from test_usine_guard_file import git, project
 
@@ -272,6 +273,15 @@ class Sweeping(Base):
             code, out, err, _ = self.tick(where, Gh(fail_on=("issues/12",)))
             self.assertEqual(code, 1, out)
             self.assertIn("gh en échec", err)
+
+    def test_q9_a_gh_read_that_fails_in_the_sweep_does_not_hide_the_code_2_of_the_questions(self) -> None:
+        """F-0003 A62, A46: an unreadable `question-default-delay` is code 2; the sweep failing after it keeps the first code that is not 0."""
+        with project(qworld(delay="soon")) as where:
+            self.leave_tree(where)
+            code, out, err, _ = self.tick(where, Gh(fail_on=("issues/12",)))
+            self.assertEqual(code, 2, out + err)
+            self.assertIn("gh en échec", err)
+            self.assertIn("question-default-delay", err)
 
 
 class Zones(Base):

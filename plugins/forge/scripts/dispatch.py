@@ -808,7 +808,7 @@ def tick(project: Path, run: Runner, launch: Launcher, stop: Stopper, now: datet
         boss.sweep()
     except Failure as failure:
         print(f"TICK: {failure}", file=sys.stderr)
-        code, reason = GH_FAILED, failure.reason
+        code, reason = code or GH_FAILED, failure.reason  # the first code that is not 0 stays: a `gh` that fails later does not hide it
     except agent_identity.IdentityError as error:
         print(f"TICK: identité illisible : {error}", file=sys.stderr)
         code = UNREADABLE
