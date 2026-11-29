@@ -207,13 +207,15 @@ class AChainOfMoreThanThreeIsListed(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertEqual(len(chain_lines(out)), 1, out)
 
-    def test_a80_a_text_dependency_the_graph_lacks_is_not_a_chain(self) -> None:
-        """F-0003 A80: the text declares 11 > 12 > 13 > 14 but the graph holds no link: the old `missing` lines, no `CHAIN` line."""
-        fake = github(FOUR)
-        fake.blocked = {}
-        code, out = check(fake, [11, 12, 13, 14])
+    def test_a80_only_the_graph_makes_a_chain_a_text_dependency_the_graph_lacks_is_not_one(self) -> None:
+        """F-0003 A80: 11 > ... > 14 held by the graph is listed; 21 > ... > 24 declared by the text only is not (the old `missing` lines instead)."""
+        text_only = [(21, 22), (22, 23), (23, 24)]
+        fake = github([*FOUR, *text_only])
+        for _, blocked in text_only:
+            del fake.blocked[blocked]
+        code, out = check(fake, everyone([*FOUR, *text_only]))
         self.assertEqual(code, 1, out)
-        self.assertEqual(chain_lines(out), [])
+        self.assertEqual([line.split(" (")[0] for line in chain_lines(out)], ["CHAIN #11 > #12 > #13 > #14"], out)
         self.assertIn("the graph has no blocked_by link", out)
 
     def test_a80_a_design_that_cannot_be_read_is_an_error_not_a_justification(self) -> None:

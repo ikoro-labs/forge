@@ -268,13 +268,19 @@ class ThePullRequestGetsTheZonesOfItsRealFiles(unittest.TestCase):
         self.assertNotIn("AUCUNE", out, "files that were not read are not « in no zone »")
         self.assertEqual(gh.created() + gh.posted(), [])
 
-    def test_a77_a_clean_run_exits_0_and_names_no_file(self) -> None:
-        """F-0003 A77: no file is skipped: the code stays 0 and no `IGNOREE` line is printed."""
-        gh = FakeGh(files=("docs/a.md",))
+    def test_a77_the_code_is_3_only_when_a_file_was_skipped_and_0_on_a_clean_run(self) -> None:
+        """F-0003 A77: the same command on a clean file list gives 0 and no `IGNOREE`; with one more file it fails on, it gives 3 and names it."""
+        failing_on_bad = quoted_python("import sys; sys.exit(1) if 'bad' in sys.argv[1] else print('docs')")
+        clean = FakeGh(files=("docs/a.md",))
         with tempfile.TemporaryDirectory() as tmp:
-            code, out = run_pr(Path(tmp), gh, quoted_python(CLASSIFY), "docs")
-        self.assertEqual(code, 0, out)
-        self.assertNotIn("IGNOREE", out)
+            clean_code, clean_out = run_pr(Path(tmp), clean, failing_on_bad, "docs")
+        one_bad = FakeGh(files=("docs/a.md", "bad.md"))
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_code, bad_out = run_pr(Path(tmp), one_bad, failing_on_bad, "docs")
+        self.assertEqual(clean_code, 0, clean_out)
+        self.assertNotIn("IGNOREE", clean_out)
+        self.assertEqual(bad_code, 3, bad_out)
+        self.assertIn("IGNOREE: bad.md", bad_out)
 
     def test_a77_a_command_without_the_path_placeholder_fails(self) -> None:
         """F-0003 A77: a `zone-command` without `{path}` cannot classify a file: exit 2, no `gh` call."""
