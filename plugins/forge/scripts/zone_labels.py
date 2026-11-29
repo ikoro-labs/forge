@@ -16,6 +16,10 @@ it holds (a path that starts with `-` is handed over as `./-...`, so that it is 
 prints one zone per line, or nothing for a file that belongs to none; it runs from `--root` and has
 `COMMAND_TIMEOUT_SECONDS` to finish.
 
+Both keys are needed for either command. With `zones` or `zone-command` absent, no label is posted, `gh` is
+not called, the exit code is 0 and a line `ZONES: sans objet (clé `<nom>` absente)` names each absent key; no key
+has a default. A `zone-command` line repeated fails the command (code 2, nothing is called).
+
 A zone outside the key `zones`, given to `ticket` or printed by the command, is refused: the line
 `REFUSEE: <zone> ...` is printed, the exit code is 2, and nothing is created or posted, the valid zones of the
 same call included. A label is created only for a value of `zones`. No script removes a `zone:` label. Nothing
@@ -71,6 +75,24 @@ def load_config(usine_file: str | None, root: Path) -> dict[str, list[str]]:
 
 def zones_of(config: dict[str, list[str]]) -> list[str]:
     return [zone for zone in config.get(ZONES_KEY, []) if zone]
+
+
+def keys_declared(config: dict[str, list[str]]) -> bool:
+    """Whether both keys are there; else one line per absent key, « sans objet », and no label is posted.
+
+    A `zone-command` line repeated where one is expected fails the command: `ZoneError`. No key has a default.
+    """
+    commands = config.get(COMMAND_KEY, [])
+    if len(commands) > 1:
+        raise ZoneError(f"`{COMMAND_KEY}` : une seule ligne attendue, {len(commands)} lignes déclarées")
+    absent = [
+        name
+        for name, present in ((ZONES_KEY, bool(zones_of(config))), (COMMAND_KEY, any(commands)))
+        if not present
+    ]
+    for name in absent:
+        print(f"ZONES: sans objet (clé `{name}` absente)")
+    return not absent
 
 
 def label_of(zone: str) -> str:
@@ -135,7 +157,10 @@ def zones_printed(argv: list[str], path: str, root: Path) -> list[str]:
 
 def run_ticket(args: argparse.Namespace, run: Runner) -> int:
     root = Path(args.root)
-    allowed = zones_of(load_config(args.usine, root))
+    config = load_config(args.usine, root)
+    if not keys_declared(config):
+        return 0
+    allowed = zones_of(config)
     refused = [zone for zone in dict.fromkeys(args.zone) if zone not in allowed]
     for zone in refused:
         print(f"REFUSEE: {zone} : hors de la clé `{ZONES_KEY}`, l'étiquette n'est pas créée")
@@ -148,8 +173,10 @@ def run_ticket(args: argparse.Namespace, run: Runner) -> int:
 def run_pr(args: argparse.Namespace, run: Runner) -> int:
     root = Path(args.root)
     config = load_config(args.usine, root)
+    if not keys_declared(config):
+        return 0
     allowed = zones_of(config)
-    template = (config.get(COMMAND_KEY) or [""])[0]
+    template = config[COMMAND_KEY][0]
     command_argv(template, "")  # the template is checked before any file is read
     listed = factory_slo.parse_stream(run(["gh", "api", "--paginate", f"{PULLS}/{args.number}/files"], root))
     paths = list(dict.fromkeys(str(item["filename"]) for item in listed if isinstance(item, dict) and "filename" in item))

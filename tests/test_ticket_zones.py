@@ -17,6 +17,7 @@ neighbouring content tests (`test_ticket_size_max.py`) read them.
 import contextlib
 import io
 import json
+import re
 import shlex
 import subprocess
 import sys
@@ -297,3 +298,124 @@ class TheFactoryRunsItAfterThePullRequestOpens(unittest.TestCase):
         for phrase in (f"`{COMMAND}`", "un seul argument", "jamais par un shell"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, paragraph)
+
+
+class WithoutAKeyNoLabelIsPosted(unittest.TestCase):
+    def absent(self, name: str) -> str:
+        return f"sans objet (clé `{name}` absente)"
+
+    def test_a79_a_ticket_without_the_zones_key_gets_no_label_and_the_output_says_so(self) -> None:
+        """F-0003 A79: no `zones`: « sans objet (clé `zones` absente) », exit 0, and `gh` is never called."""
+        with tempfile.TemporaryDirectory() as tmp:
+            usine = project(Path(tmp), key(COMMAND, "echo {path}"))
+            gh = FakeGh()
+            code, out = run_main(["ticket", "7", "--zone", "hooks", "--usine", str(usine), "--apply"], gh)
+        self.assertEqual(code, 0, out)
+        self.assertIn(self.absent(ZONES), out)
+        self.assertEqual(gh.calls, [])
+
+    def test_a79_a_ticket_without_the_command_key_gets_no_label_either(self) -> None:
+        """F-0003 A79: no `zone-command`: a ticket whose zones are all valid still gets no label, and the output names the key."""
+        with tempfile.TemporaryDirectory() as tmp:
+            usine = project(Path(tmp), key(ZONES, "hooks"))
+            gh = FakeGh()
+            code, out = run_main(["ticket", "7", "--zone", "hooks", "--usine", str(usine), "--apply"], gh)
+        self.assertEqual(code, 0, out)
+        self.assertIn(self.absent(COMMAND), out)
+        self.assertEqual(gh.calls, [])
+
+    def test_a79_a_pull_request_without_one_key_gets_no_label_and_each_missing_key_is_named(self) -> None:
+        """F-0003 A79: a pull request, with `zones` absent, `zone-command` absent, or both: no `gh` call, one line per absent key."""
+        cases = {
+            "zones": ([key(COMMAND, "echo {path}")], [ZONES]),
+            "command": ([key(ZONES, "docs")], [COMMAND]),
+            "both": ([], [ZONES, COMMAND]),
+        }
+        for label, (lines, names) in cases.items():
+            with self.subTest(absent=label), tempfile.TemporaryDirectory() as tmp:
+                usine = project(Path(tmp), *lines)
+                gh = FakeGh(files=("docs/a.md",))
+                code, out = run_main(["pr", "9", "--root", tmp, "--usine", str(usine), "--apply"], gh)
+                self.assertEqual(code, 0, out)
+                for name in names:
+                    self.assertIn(self.absent(name), out)
+                self.assertEqual(gh.calls, [])
+
+    def test_a79_no_default_value_stands_in_for_a_missing_key(self) -> None:
+        """F-0003 A79: a configuration without the keys is read as two absent keys and not as a default zone or command."""
+        with tempfile.TemporaryDirectory() as tmp:
+            usine = project(Path(tmp), "Prose only.")
+            gh = FakeGh(files=("docs/a.md",))
+            code, out = run_main(["pr", "9", "--root", tmp, "--usine", str(usine), "--apply"], gh)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.count("sans objet"), 2)
+        self.assertEqual(gh.calls, [])
+
+    def test_a79_the_process_says_sans_objet_without_the_keys(self) -> None:
+        """F-0003 A79: the script as a process, on a project with neither key: exit 0 and the lines on stdout."""
+        with tempfile.TemporaryDirectory() as tmp:
+            usine = project(Path(tmp), "Prose only.")
+            done = subprocess.run(
+                [sys.executable, str(SCRIPT), "pr", "9", "--root", tmp, "--usine", str(usine), "--apply"],
+                capture_output=True, text=True, encoding="utf-8", timeout=60, check=False,
+            )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(self.absent(ZONES), done.stdout)
+        self.assertIn(self.absent(COMMAND), done.stdout)
+
+    def test_a79_a_repeated_zone_command_line_makes_the_command_that_reads_it_fail(self) -> None:
+        """F-0003 A79: two `zone-command` lines: exit 2, the message names the key and the count, nothing is called, for `pr` and for `ticket`."""
+        for argv in (["pr", "9"], ["ticket", "7", "--zone", "docs"]):
+            with self.subTest(command=argv[0]), tempfile.TemporaryDirectory() as tmp:
+                usine = project(Path(tmp), key(ZONES, "docs"), key(COMMAND, "echo {path}"), key(COMMAND, "cat {path}"))
+                gh = FakeGh(files=("docs/a.md",))
+                code, out = run_main([*argv, "--root", tmp, "--usine", str(usine), "--apply"], gh)
+                self.assertEqual(code, 2, out)
+                self.assertIn(f"`{COMMAND}` : une seule ligne attendue, 2 lignes déclarées", out)
+                self.assertEqual(gh.calls, [])
+
+
+class TheCutSaysTheAbsentKeys(unittest.TestCase):
+    def test_a79_the_cut_says_the_step_is_without_object_when_a_key_is_absent(self) -> None:
+        """F-0003 A79: the rule « Les zones. » of the cut names both keys and the « sans objet » line, with no label posted."""
+        cut = flat(SKILL.read_text(encoding="utf-8").split("6. **Découper**", 1)[1].split("**The budget.**", 1)[0])
+        rule = cut.split("**Les zones.**", 1)[1].split("- **", 1)[0]
+        for phrase in (f"`{COMMAND}`", "sans objet (clé `<nom>` absente)", "aucune étiquette", "aucune valeur"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, rule)
+
+
+PAGE = support.REPO_ROOT / "docs" / "usine-autonome.md"
+CHANGELOG = support.REPO_ROOT / "CHANGELOG.md"
+
+
+class ThePageAndTheChangelogSayIt(unittest.TestCase):
+    def test_a79_the_page_lists_both_keys_and_words_the_absent_keys_and_the_repeated_line(self) -> None:
+        """F-0003 A79: `docs/usine-autonome.md` has a row per key and a section with the scripts, the refusals and the absences."""
+        text = PAGE.read_text(encoding="utf-8")
+        for name in (ZONES, COMMAND):
+            with self.subTest(row=name):
+                self.assertEqual(len([line for line in text.splitlines() if line.startswith(f"| `{name}` |")]), 1)
+        section = flat(text).split("## Les zones d'un ticket et d'une PR", 1)[1].split(" ## ", 1)[0]
+        for phrase in (
+            "`zone_labels.py ticket <n>",
+            "`zone_labels.py pr <n>`",
+            "jamais créée",
+            "sans objet (clé `zones` absente)",
+            "sans objet (clé `zone-command` absente)",
+            "ligne répétée de `zone-command` fait échouer",
+            "un seul argument",
+            "script ne retire",
+            "Windows",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, section)
+
+    def test_a79_the_changelog_entry_names_the_keys_the_script_and_what_was_not_tried(self) -> None:
+        """F-0003 A79: the unreleased entry of the CHANGELOG says what the two keys do, and that Windows was not run."""
+        entries = re.split(r"^(?=## \[)", CHANGELOG.read_text(encoding="utf-8"), flags=re.MULTILINE)
+        brought = [flat(entry) for entry in entries if f"`{ZONES}`" in entry and entry.startswith("## [")]
+        self.assertTrue(brought, f"no entry of the CHANGELOG names the key `{ZONES}`")
+        for phrase in (f"`{COMMAND}`", "`zone_labels.py`", "sans objet (clé `<nom>` absente)", "jamais créée", "Windows"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, brought[0])

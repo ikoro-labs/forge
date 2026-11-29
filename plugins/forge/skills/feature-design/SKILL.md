@@ -75,7 +75,9 @@ Applique `${CLAUDE_PLUGIN_ROOT}/templates/features/protocole.md`, document `desi
      `uv run --no-project --quiet python ${CLAUDE_PLUGIN_ROOT}/scripts/zone_labels.py ticket <n> --zone <zone> --apply`.
      Une zone hors de la liste est refusée (le script sort en 2 et ne pose rien) et n'est jamais créée :
      une étiquette `zone:<zone>` n'existe que pour une valeur de `zones`. Aucun script ne retire une
-     étiquette de zone.
+     étiquette de zone. Sans la clé `zones` ou sans la clé `zone-command` (qui range les fichiers d'une PR),
+     l'étape est « sans objet (clé `<nom>` absente) » : aucune étiquette n'est posée et aucune valeur n'est
+     devinée.
    - **Le prérefactoring d'abord.** Quand le changement demandé serait difficile dans le code tel
      qu'il est, rends-le facile d'abord (le prérefactoring), puis fais le changement facile. Le
      prérefactoring a son propre ticket, qui bloque ceux qui en dépendent, et ne change aucun
