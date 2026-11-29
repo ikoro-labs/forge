@@ -89,7 +89,11 @@ def parse_delay(text: str) -> timedelta | None:
 
 def load_delay(project: Path) -> tuple[timedelta, str] | None:
     """The delay the key declares and its text, None when the key is absent."""
-    values = usine.load(project).get(KEY)
+    return delay_of(usine.load(project).get(KEY))
+
+
+def delay_of(values: list[str] | None) -> tuple[timedelta, str] | None:
+    """The delay the lines of the key declare (a configuration read elsewhere than in the tree) and its text."""
     if not values:
         return None
     if len(values) > 1:
@@ -301,6 +305,11 @@ def plan_for(fields: dict[str, str], item: dict, agent: str, delay_text: str) ->
         if remove and kind_of(item) == "issue" and READY not in held:
             add.append(READY)
         return Plan("post-default", number, comment, "décision déléguée, posée par défaut", add, remove, cell, decision)
+    return reminder(item, why, delay_text, cell, decision, ground)
+
+
+def reminder(item: dict, why: str, delay_text: str, cell: str = "", decision: str = "", ground: str = "") -> Plan:
+    """The reminder that leaves the question to the human: `why` it is not decided, and `needs-your-attention`."""
     comment = (
         f"Rappel ({KEY}) : cette question attend une réponse depuis plus de {delay_text} et ne se "
         f"tranche pas par défaut ({why}).\n\n"
@@ -309,8 +318,8 @@ def plan_for(fields: dict[str, str], item: dict, agent: str, delay_text: str) ->
         f"Source : {ground or 'non écrite'}\n\n"
         f"L'étiquette `{ATTENTION}` la signale à l'humain, qui garde la décision."
     )
-    add = [ATTENTION] if ATTENTION not in held else []
-    return Plan("remind-human", number, comment, why, add, [], cell, decision)
+    add = [ATTENTION] if ATTENTION not in label_names(item) else []
+    return Plan("remind-human", int(item["number"]), comment, why, add, [], cell, decision)
 
 
 def apply(plan: Plan, run: Runner, project: Path) -> None:
@@ -330,6 +339,14 @@ def apply(plan: Plan, run: Runner, project: Path) -> None:
     )
 
 
+def read_item(run: Runner, project: Path, number: int) -> dict:
+    """The ticket or pull request `number`; RuntimeError when `gh` fails or answers nothing readable."""
+    item = factory_slo.parse_stream(run(["gh", "api", f"{ISSUES}/{number}"], project))
+    if not item or not isinstance(item[0], dict) or "number" not in item[0]:
+        raise RuntimeError(f"le ticket ou la PR #{number} ne se lit pas")
+    return item[0]
+
+
 def run_route(args: argparse.Namespace, run: Runner, now: datetime) -> int:
     loaded = load_delay(args.projet)
     if loaded is None:
@@ -340,10 +357,7 @@ def run_route(args: argparse.Namespace, run: Runner, now: datetime) -> int:
         fields = parse_output.parse_decider(Path(args.verdict).read_text(encoding="utf-8"))
     except (parse_output.OutputError, OSError, UnicodeDecodeError) as error:
         raise DelayError(f"le verdict de `{args.verdict}` ne se lit pas : {error}") from error
-    item = factory_slo.parse_stream(run(["gh", "api", f"{ISSUES}/{args.item}"], args.projet))
-    if not item or not isinstance(item[0], dict) or "number" not in item[0]:
-        raise RuntimeError(f"le ticket ou la PR #{args.item} ne se lit pas")
-    plan = plan_for(fields, item[0], args.agent, text)
+    plan = plan_for(fields, read_item(run, args.projet, args.item), args.agent, text)
     if args.apply:
         apply(plan, run, args.projet)
     if args.json:
