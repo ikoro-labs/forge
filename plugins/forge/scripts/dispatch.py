@@ -1,4 +1,4 @@
-"""The dispatcher's tick (F-0003 A40 to A46, A51 to A56, parts 8a and 8b of the dispatcher).
+"""The dispatcher's tick (F-0003 A40 to A46, A51 to A56, A58, A60 to A62, parts 8a to 8c of the dispatcher).
 
     python dispatch.py tick <project>
 
@@ -20,6 +20,11 @@ branch and its PR, unless a PR that closes it is merged or its open PR waits for
 A comment with the marker `<!-- forge-dispatch relaunch <n> -->` is posted before each relaunch; the tick counts those
 comments, it keeps no state. At `dispatch-relaunch-cap` the ticket loses `agent-claimed` and its assignee and gains
 `needs-your-attention`; without the key it gains the label alone, and nothing is relaunched.
+
+Then the tick asks the questions an agent left (part 8c, A58, A60 to A62): the oldest due one, at most one per tick, takes
+the lock `q-<n>` (no place) and a detached `dispatch.py question <project> <n> <decider>`, which runs
+`claude -p --agent forge:<decider>` under `bounded_run` and `run-limits`, then `question_delay.py route --apply`, then
+frees its own lock. `question-default-delay` and `run-limits` absent: "sans objet", nothing decided, code 0.
 
 The keys. `dispatch-tick` (a delay, in the units of `question-default-delay`; the host's timer reads its
 value, the tick reads that it is there), `dispatch-command` and `agent-slots` (an integer above zero). A key
@@ -512,8 +517,9 @@ class Dispatcher:
         """What a claimed ticket needs: the number of its next relaunch, or None (alive, left alone, capped, waiting).
 
         A ticket is dead when its lock is, or when it has none and its assignee is `agent-login` (the account of a token
-        is no proof: a long session may run under it). A lock that is alive or unreadable, and a ticket the human holds,
-        are left alone. A PR that closes the ticket and is merged ends it;
+        is no proof: a long session may run under it). A lock that is alive or unreadable, and a ticket with no lock whose
+        assignee is not `agent-login`, are left alone; a dead lock is relaunched whoever the assignee is. A PR that
+        closes the ticket and is merged ends it;
         an open PR with `needs-your-attention` waits for a human, and so does a ticket that carries the label itself.
         """
         number = item.get("number")
