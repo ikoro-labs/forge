@@ -6,6 +6,7 @@ displaces a live lock another tick has just created. `attach` then writes the pi
 runs under an isolated HOME and USERPROFILE, without the CLAUDE_ or GIT_ variables of the session.
 """
 
+import io
 import json
 import os
 import shutil
@@ -141,17 +142,26 @@ class Claim(LockCase):
             import agent_lock
             try:
                 agent_lock.claim(agent_lock.Path({str(self.repo)!r}), "12", os.getpid(), "forge-dispatch-" + sys.argv[1])
-                print("won")
+                print("won", flush=True)
             except agent_lock.LockHeld:
-                print("held")
+                print("held", flush=True)
+            sys.stdin.read()  # stay alive until the parent has every answer: a winner that exits leaves a dead lock
             """
         )
         env = {**os.environ, "HOME": str(self.home), "USERPROFILE": str(self.home)}
         racers = [
-            subprocess.Popen([sys.executable, "-c", script, tag], env=env, stdout=subprocess.PIPE, text=True)
+            subprocess.Popen(
+                [sys.executable, "-c", script, tag],
+                env=env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+            )
             for tag in ("a", "b", "c", "d")
         ]
-        outcomes = [racer.communicate(timeout=60)[0].strip() for racer in racers]
+        outcomes = [(racer.stdout or io.StringIO()).readline().strip() for racer in racers]
+        for racer in racers:
+            racer.communicate(timeout=60)
         self.assertEqual(sorted(outcomes), ["held", "held", "held", "won"])
 
     def test_a52_a_tick_killed_in_the_middle_of_a_takeover_does_not_block_the_ticket(self) -> None:
