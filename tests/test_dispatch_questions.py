@@ -393,7 +393,7 @@ class Ticking(ClaimCase):
         self.assertEqual(touched, {12})
         with project(qworld()) as where:
             _, _, _, gh = self.tick(where, self.gh_of(*others))
-        self.assertEqual([call for call in gh.calls if re.search(r"issues/\d+/(?:events|comments)", " ".join(call))], [])
+        self.assertEqual([call for call in gh.calls if re.search(r"issues/\d+/(?:events|comments)|labels=ready-for-human", " ".join(call))], [])
 
     def test_b_several_unanswered_questions_of_the_agent_get_one_reminder_and_no_decider(self) -> None:
         """F-0003 A58 (letter b): `route` would make the ticket ready with the others unanswered: fail closed, once."""
@@ -412,6 +412,10 @@ class Ticking(ClaimCase):
         with project(qworld()) as where:
             code, out, err, _ = self.tick(where, self.gh_of(self.question(12, "2026-11-20T09:00:00Z"), self.question(30, "2026-11-18T09:00:00Z")))
         self.assertEqual((code, [call[-2] for call in self.runner_calls()]), (0, ["30"]), err)
+        with project(qworld()) as where:  # the same instant: the lowest number
+            self.launch = Launch(pid=self.agent_pid())
+            self.tick(where, self.gh_of(self.question(30), self.question(12)))
+        self.assertEqual([call[-2] for call in self.runner_calls()], ["12"])
 
     def test_c_only_the_account_of_the_agent_counts_whatever_its_case_and_its_bot_suffix(self) -> None:
         """F-0003 (letter c): `agent-login` with or without `[bot]`, in any case; any other author is ignored; else the token's account."""
