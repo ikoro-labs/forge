@@ -237,5 +237,24 @@ class AChainOfMoreThanThreeIsListed(unittest.TestCase):
         self.assertEqual(fake.calls, [])
 
 
+class AChainOfThreeIsNotListed(unittest.TestCase):
+    def test_a81_a_chain_of_three_prints_no_chain_line(self) -> None:
+        """F-0003 A81: 11 > 12 > 13: no `CHAIN` line, exit 0, `GRAPH ok`, as before."""
+        code, out = check(github([(11, 12), (12, 13)]), [11, 12, 13], design="")
+        self.assertEqual((code, out.strip()), (0, "GRAPH ok"))
+
+    def test_a81_the_longest_path_of_a_branching_graph_may_be_three(self) -> None:
+        """F-0003 A81: the shape of the design of F-0003 (several blockers of one ticket, which blocks one): the longest is 3, no line."""
+        edges = [(6, 8), (2, 8), (4, 8), (7, 8), (8, 9), (1, 3), (2, 3), (6, 11), (6, 12)]
+        code, out = check(github(edges), everyone(edges))
+        self.assertEqual(chain_lines(out), [], out)
+        self.assertEqual((code, out.strip().splitlines()[-1]), (0, "GRAPH ok"))
+
+    def test_a81_without_the_option_the_exit_is_what_it_was(self) -> None:
+        """F-0003 A81: a graph with no chain behaves as before the option existed: `check <suivi> <tickets>` alone still gives `GRAPH ok`."""
+        code, out = check(github([(11, 12)]), [11, 12])
+        self.assertEqual((code, out.strip()), (0, "GRAPH ok"))
+
+
 if __name__ == "__main__":
     unittest.main()
