@@ -128,8 +128,7 @@ et pourquoi. La ligne n'ajoute aucun objectif à la clé `slo`.
 ### Sans les clés
 
 Avec l'une des deux clés absente, rien ne change : `guard_git` ne refuse aucun geste au titre de l'identité,
-et l'étape est « sans objet (clé `agent-login` absente) », sans valeur par défaut. Ce dépôt ne les déclare
-pas encore.
+et l'étape est « sans objet (clé `agent-login` absente) », sans valeur par défaut. Ce dépôt les déclare.
 
 ### Ce qui n'est pas couvert
 

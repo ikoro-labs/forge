@@ -16,6 +16,13 @@ absentes et leur raison sont en fin de fichier.
 
 - `accepting-human` : `kevin_simo | ikoro-labs`
 
+L'identité GitHub des agents (ticket #74). L'application est installée sur ce dépôt ; la commande imprime un
+jeton d'installation. Avec les deux clés, `guard_git` refuse toute écriture sur GitHub d'une session dont
+`GH_TOKEN` ne commence pas par `ghs_`.
+
+- `agent-token-command` : `agent-app token ikoro-labs forge`
+- `agent-login` : `ikoro-labs-agents[bot]`
+
 L'autonomie des agents, ouverte par l'utilisateur de ce dépôt le 2026-11-20 : le modèle peut lancer
 les skills de la chaîne des features, et leurs questions vont d'abord aux agents de décision.
 Depuis le ticket #355, le modèle lance aussi `feature-accept` et `release` sous cette clé, et
@@ -137,9 +144,6 @@ script de la 1.22.0, ou de la tête de `main` passé à `release.py` par `--essa
   l'agent détient le jeton, et aucun contrôle d'auteur ne les distingue ; sans la clé, personne ne relève le
   plafond par l'étiquette.
 - `readonly-agent`, `readonly-command` : aucun agent du dépôt en plus de ceux du plugin.
-- `agent-token-command`, `agent-login` : l'application GitHub des agents n'est pas encore installée sur ce
-  dépôt (geste de l'humain, ticket #401) ; sans les deux clés, `guard_git` ne refuse aucun geste au titre de
-  l'identité, et les agents agissent encore sous le jeton de l'humain.
 - `ticket-budget`, `owner-gesture`, `never-weaken`, `infra-hosts`, `infra-verify`, `validation-owner`,
   `validation-reviewer`, `pin-bump` : ce dépôt ne les déclare pas ; l'étape qui lit chacune est « sans
   objet (clé `<nom>` absente) », jamais `PASS`.
