@@ -102,6 +102,14 @@ class Review(unittest.TestCase):
         self.assertEqual((code, slept), (1, [REVIEW_POLL, 1.0]), "the last sleep is cut to what is left of the delay")
         self.assertIn("8 s", out)
 
+    def test_a65_a_delay_that_ends_exactly_when_the_turn_is_refused_is_exit_1_without_one_more_sleep(self) -> None:
+        """F-0003 A65: nothing is left of the delay, so the review gives up at once instead of sleeping for no time."""
+        first, second = self.session(), self.session()
+        self.run_as(first, "take-review", str(self.repo))
+        clock, slept = iter([0.0, 8.0]), list[float]()
+        code, _ = self.run_as(second, "take-review", str(self.repo), "--wait", "8", sleep=slept.append, clock=lambda: next(clock))
+        self.assertEqual((code, slept), (1, []))
+
     def test_a65_the_turn_is_per_project_and_takes_none_of_the_places_of_the_agents(self) -> None:
         """F-0003 A65, C07: another project's review is not held back; `agent-slots` is not reduced by the turn."""
         other = self.home / "other"
@@ -135,6 +143,12 @@ class Review(unittest.TestCase):
         live = self.session()
         os.environ["CLAUDE_PID"] = str(live)
         self.assertEqual(session_pid(), live)
+
+    def test_a65_a_process_tree_that_loops_names_no_session_instead_of_hanging(self) -> None:
+        """F-0003 A65: parent links that come back on themselves (a table read mid-change) end the walk, no session."""
+        links = {os.getpid(): 900001, 900001: 900002, 900002: 900001}
+        with mock.patch("agent_lock.handoff_header.parent_pid", side_effect=links.get):
+            self.assertIsNone(session_pid())
 
 
 class Skill(unittest.TestCase):
