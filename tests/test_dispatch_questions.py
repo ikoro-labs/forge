@@ -10,16 +10,23 @@ import io
 import json
 import os
 import re
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
 from collections.abc import Callable, Mapping
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import support  # noqa: F401  (puts the plugin's hooks and scripts on the import path)
-from agent_lock import claim, lock_path
+from agent_lock import claim, lock_path, read
 from dispatch import answer
-from test_dispatch_claim import ClaimCase
-from test_dispatch_tick import Gh, entry, ticket, world
+from handoff_header import process_alive
+from test_dispatch_claim import IDENTITY, ClaimCase
+from test_dispatch_tick import SCRIPT, Gh, Launch, entry, ticket, world
 from test_question_delay import RESERVED, STAFF
 from test_usine_guard_file import USINE, project
 from usine import GUARD_PATH
@@ -240,3 +247,219 @@ class Runner(ClaimCase):
         with project(qworld()) as where:
             code, out = self.run_it(where, gh, execute)
         self.assertEqual((code, execute.calls, gh.sent), (0, [], []), out)
+
+
+class Ticking(ClaimCase):
+    """The tick, on a project that holds a question: it starts the runner, takes no place, and settles a dead one."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.launch = Launch(pid=self.agent_pid())
+
+    def question(self, number: int = 12, since: str = "2026-11-20T09:00:00Z", body: str = G5, login: str = "bot", labels: tuple[str, ...] = ("needs-info",)) -> tuple[dict, list[dict], list[dict]]:
+        item, events = waiting(number, labels, since)
+        return item, events, [comment(body, login)]
+
+    def gh_of(self, *questions: tuple[dict, list[dict], list[dict]], ready: tuple[dict, ...] = ()) -> QGh:
+        return QGh([item for item, _, _ in questions] + list(ready), {item["number"]: events for item, events, _ in questions}, {item["number"]: found for item, _, found in questions})
+
+    def tick(self, where: Path, gh: Gh | None = None) -> tuple[int, str, str, QGh]:
+        code, out, err, found = super().tick(where, gh)
+        assert isinstance(found, QGh)
+        return code, out, err, found
+
+    def runner_calls(self) -> list[list[str]]:
+        return [call[0][1:] for call in self.launch.calls if "question" in call[0]]
+
+    def test_a58_a_due_question_starts_the_runner_of_its_decider_with_a_lock_that_names_it(self) -> None:
+        """F-0003 A58 (letters a, b): the lock `q-12` is taken, `dispatch.py question` is launched detached, its pid is attached."""
+        decisions = {"Décideur : product-owner": "product-owner", "Décideur : staff-engineer": "staff-engineer", "Décideur : cto": "staff-engineer"}
+        for line, decider in decisions.items():
+            with self.subTest(line), project(qworld()) as where:
+                self.launch = Launch(pid=self.agent_pid())
+                code, out, err, _ = self.tick(where, self.gh_of(self.question(body=G5.replace("Décideur : staff-engineer", line))))
+                lock = read(lock_path(Path(os.path.realpath(where)), "q-12"))
+                (argv, cwd, _), = self.launch.calls
+                self.assertEqual((code, argv, cwd), (0, [sys.executable, str(SCRIPT), "question", str(Path(os.path.realpath(where))), "12", decider], Path(os.path.realpath(where))), err)
+                assert lock is not None
+                self.assertEqual((lock.pid, lock.name), (self.launch.pid, "forge-dispatch-q-12"))
+                self.assertIn("QUESTION: #12", out)
+        with project(qworld()) as where:
+            self.launch = Launch(pid=self.agent_pid())
+            self.tick(where, self.gh_of(self.question(body=G5.replace("Décideur : staff-engineer", ""))))
+            self.assertEqual(self.launch.calls[0][0][-1], "staff-engineer", "no `Décideur :` line: the staff engineer")
+
+    def test_b_only_a_due_open_ticket_that_waits_for_an_answer_since_its_question_is_a_candidate(self) -> None:
+        """F-0003 G5, C07 (letter b): a PR, another waiting label, an unanswered reminder, a wait under the delay, no question."""
+        reminded = comment("Rappel (question-default-delay) : nobody answered", when="2026-11-21T10:00:00Z")
+        base = self.question()
+        pr = ticket(12, labels=("needs-info",), pull_request=True)
+        cases = {
+            "a pull request": ((pr, base[1], base[2]), qworld()),
+            "ready-for-human only": (self.question(labels=("ready-for-human",)), qworld()),
+            "needs-your-attention": (self.question(labels=("needs-info", ATTENTION)), qworld()),
+            "still waiting for the delay": (base, qworld(delay="100000 j")),
+            "question older than the last reminder": ((base[0], base[1], base[2] + [reminded]), qworld()),
+            "no question comment": (self.question(body="Just a remark."), qworld()),
+        }
+        for name, (found, files) in cases.items():
+            with self.subTest(name), project(files) as where:
+                code, out, err, gh = self.tick(where, self.gh_of(found))
+            self.assertEqual((code, self.launch.calls, gh.sent), (0, [], []), out + err)
+
+    def test_b_the_oldest_wait_goes_first_and_one_decider_starts_per_tick(self) -> None:
+        """F-0003 (letter f): two questions are due; the one that waited longest is decided, the other waits for the next tick."""
+        with project(qworld()) as where:
+            code, out, err, _ = self.tick(where, self.gh_of(self.question(12, "2026-11-20T09:00:00Z"), self.question(30, "2026-11-18T09:00:00Z")))
+        self.assertEqual((code, [call[-2] for call in self.runner_calls()]), (0, ["30"]), err)
+
+    def test_c_only_the_account_of_the_agent_counts_whatever_its_case_and_its_bot_suffix(self) -> None:
+        """F-0003 (letter c): `agent-login` with or without `[bot]`, in any case; any other author is ignored; else the token's account."""
+        self.with_fake_gh()
+        cases = {  # the login of the key, the author of the comment, whether the runner starts
+            ("Forge-Agent[bot]", "forge-agent"): True, ("forge-agent", "FORGE-AGENT[BOT]"): True, ("forge-agent[bot]", "forge-agent[bot]"): True,
+            ("forge-agent[bot]", "stranger"): False, ("forge-agent[bot]", "forge-agent-2"): False,
+        }  # fmt: skip
+        for (key, author), starts in cases.items():
+            with self.subTest(key=key, author=author), project(qworld(identity=(key, IDENTITY[1]))) as where:
+                self.launch = Launch(pid=self.agent_pid())
+                self.tick(where, self.gh_of(self.question(login=author)))
+            self.assertEqual(len(self.runner_calls()), 1 if starts else 0)
+        for author, starts in (("bot", True), ("stranger", False)):
+            with self.subTest(token=author), project(qworld()) as where:
+                self.launch = Launch(pid=self.agent_pid())
+                self.tick(where, self.gh_of(self.question(login=author)))
+            self.assertEqual(len(self.runner_calls()), 1 if starts else 0, "no `agent-login`: the account `gh api user` gives")
+
+    def test_g_the_runner_gets_the_environment_of_the_identity_and_its_own_env_file(self) -> None:
+        """F-0003 (letter g): the installation token, never the human's; `CLAUDE_ENV_FILE` is `q-<n>.sh`."""
+        self.with_fake_gh()
+        os.environ["GH_TOKEN"] = "ghp_the_human_token"
+        with project(qworld(identity=IDENTITY)) as where:
+            self.tick(where, self.gh_of(self.question(login=IDENTITY[0])))
+        env = self.launch.calls[0][2]
+        self.assertEqual((env["GH_TOKEN"], Path(env["CLAUDE_ENV_FILE"]).name), ("ghs_installation_token", "q-12.sh"))
+        self.assertNotIn("ghp_the_human_token", json.dumps(env))
+
+    def test_f_a_question_takes_no_place_and_the_gates_of_the_tick_hold(self) -> None:
+        """F-0003 (letter f): with one place and a ready ticket, both go; a live `q-` lock holds its question; paused or closed, nothing."""
+        with project(qworld() | {GUARD_PATH: qworld()[GUARD_PATH].replace("`2`", "`1`")}) as where:
+            code, out, err, gh = self.tick(where, self.gh_of(self.question(), ready=(ticket(40),)))
+            trace = self.trace()
+        self.assertEqual((code, gh.assignees(40), len(self.runner_calls()), trace[-1]["launched"]), (0, ["bot"], 1, 1), err)
+        with project(qworld()) as where:
+            self.launch = Launch(pid=self.agent_pid())
+            self.put_lock(where, "q-12", live=True)
+            self.tick(where, self.gh_of(self.question(), ready=(ticket(40),)))
+        self.assertEqual([call[0][-1] for call in self.launch.calls if "question" not in call[0]], ["40"], "the live lock holds the question, the place is free")
+        self.assertEqual(self.runner_calls(), [])
+        for name, files, where_in_tree in (("autonomy off", qworld() | {GUARD_PATH: qworld()[GUARD_PATH].replace("`on`", "`off`")}, None), ("paused", qworld(), "stop")):
+            with self.subTest(name), project(files, {Path(".claude") / "PAUSED": where_in_tree} if where_in_tree else None) as where:
+                self.launch = Launch(pid=self.agent_pid())
+                self.tick(where, self.gh_of(self.question()))
+            self.assertEqual(self.launch.calls, [])
+
+    def test_e_a_missing_key_says_sans_objet_and_the_ticket_part_goes_on_but_a_bad_one_exits_2(self) -> None:
+        """F-0003 A62 (letter e): the decider is not launched and nothing is read or written for it; the tickets are still claimed."""
+        for name, files in (("question-default-delay", qworld(delay=None)), ("run-limits", qworld(limits=None))):
+            with self.subTest(name), project(files) as where:
+                self.launch = Launch(pid=self.agent_pid())
+                code, out, err, gh = self.tick(where, self.gh_of(self.question(), ready=(ticket(40),)))
+            self.assertEqual((code, gh.assignees(40), len(self.runner_calls()), gh.sent), (0, ["bot"], 0, []), err)
+            self.assertIn(f"sans objet (clé `{name}` absente)", out)
+            self.assertFalse([call for call in gh.calls if "events" in " ".join(call)], "no question was read")
+        for key, value in (("question-default-delay", "soon"), ("run-limits", "lots")):
+            with self.subTest(key=key), project(qworld(delay=value if key == "question-default-delay" else "1 h", limits=value if key == "run-limits" else "2000 | 300")) as where:
+                code, _, err, gh = self.tick(where, self.gh_of(self.question(), ready=(ticket(40),)))
+            self.assertEqual((code, gh.assignees(40)), (2, ["bot"]), err)
+            self.assertIn(key, err)
+
+    def test_d_a_dead_decider_is_settled_by_a_reminder_never_relaunched_and_its_lock_freed(self) -> None:
+        """F-0003 (letter d): a dead `q-<n>` lock: reminder and `needs-your-attention`, no runner; a live or unreadable one is left."""
+        with project(qworld()) as where:
+            self.put_lock(where, "q-12")
+            code, out, err, gh = self.tick(where, self.gh_of(self.question()))
+            self.assertFalse(lock_path(Path(os.path.realpath(where)), "q-12").exists())
+        self.assertEqual((code, self.launch.calls, sorted(gh.labels(12))), (0, [], ["needs-info", ATTENTION]), err)
+        self.assertTrue(gh.sent[0].startswith("Rappel (question-default-delay)"), gh.sent)
+        for name, text, live in (("alive", None, True), ("unreadable", "{", False)):
+            with self.subTest(name), project(qworld()) as where:
+                self.put_lock(where, "q-12", live=live, text=text)
+                code, out, err, gh = self.tick(where, self.gh_of(self.question()))
+                self.assertTrue(lock_path(Path(os.path.realpath(where)), "q-12").exists())
+            self.assertEqual((code, self.launch.calls, gh.sent), (0, [], []), err)
+        with project(qworld()) as where:  # the ticket was answered meanwhile: its lock is freed, nothing is posted
+            self.put_lock(where, "q-12")
+            _, _, _, gh = self.tick(where, self.gh_of(self.question(labels=("ready-for-agent",))))
+            self.assertFalse(lock_path(Path(os.path.realpath(where)), "q-12").exists())
+        self.assertEqual(gh.sent, [])
+
+    def test_a46_a_runner_that_cannot_be_started_or_attached_is_undone_and_the_tick_exits_1(self) -> None:
+        """F-0003 A46 as for an agent: the launch fails, or the lock is gone when the pid is attached: no lock, the pid stopped."""
+        dead, agent = self.dead_pid(), self.agent_pid()
+        for name, launch, stopped in (("launch fails", Launch(fail=OSError("no such program")), None), ("no start time", Launch(pid=dead), dead)):
+            with self.subTest(name), project(qworld()) as where:
+                self.launch, self.stop = launch, mock.Mock()
+                code, out, err, _ = self.tick(where, self.gh_of(self.question()))
+                self.assertFalse(lock_path(Path(os.path.realpath(where)), "q-12").exists())
+            self.assertEqual(code, 1, out)
+            self.assertIn("#12", err)
+            self.assertEqual(self.stop.call_args_list, [mock.call(stopped)] if stopped else [])
+        self.assertTrue(process_alive(agent))
+
+
+@unittest.skipIf(os.name == "nt", "the stand-in `gh` and `claude` are POSIX shell scripts")
+class AsProcesses(ClaimCase):
+    """The tick as the host's timer runs it, with the real `spawn`: a `gh` and a `claude` found as programs on PATH."""
+
+    def test_a58_the_tick_starts_the_runner_which_asks_claude_under_the_bound_and_applies_the_verdict(self) -> None:
+        """F-0003 A58: tick, detached runner, `bounded_run`, `claude -p --agent forge:staff-engineer`, `route --apply`, lock freed."""
+        with tempfile.TemporaryDirectory() as folder:
+            bin_dir, log, asked_log = Path(folder) / "bin", Path(folder) / "gh.log", Path(folder) / "claude.log"
+            bin_dir.mkdir()
+            item, events = waiting()
+            for name, content in (("needs", [item]), ("events", events), ("comments", [comment()]), ("issue", item), ("result", {"result": TABLE + STAFF})):
+                (Path(folder) / f"{name}.json").write_text(json.dumps(content), encoding="utf-8")
+            (bin_dir / "gh").write_text(
+                f"""#!/bin/sh
+echo "$@" >> "{log}"
+case "$*" in
+  *"-f "*|*"-X "*) echo '{{}}' ;;
+  *labels=needs-info*) cat "{folder}/needs.json" ;;
+  *labels=*) echo '[]' ;;
+  *issues/12/events*) cat "{folder}/events.json" ;;
+  *issues/12/comments*) cat "{folder}/comments.json" ;;
+  *issues/12) cat "{folder}/issue.json" ;;
+  "api user"*) echo bot ;;
+  *) echo '{{}}' ;;
+esac
+""",
+                encoding="utf-8",
+            )
+            (bin_dir / "claude").write_text(
+                f"""#!/bin/sh
+echo "$@" > "{asked_log}"
+echo "stdin: $(cat | wc -c)" >> "{asked_log}"
+cat "{folder}/result.json"
+""",
+                encoding="utf-8",
+            )
+            for program in bin_dir.iterdir():
+                program.chmod(0o755)
+            with project(qworld()) as where:
+                env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+                done = subprocess.run([sys.executable, str(SCRIPT), "tick", str(where)], env=env, capture_output=True, text=True, encoding="utf-8", timeout=60)  # fmt: skip
+                lock = lock_path(Path(os.path.realpath(where)), "q-12")
+                deadline = time.monotonic() + 40
+                while time.monotonic() < deadline and (lock.exists() or not asked_log.exists()):
+                    time.sleep(0.2)
+                time.sleep(0.5)
+                released = not lock.exists()
+            calls = log.read_text(encoding="utf-8")
+            asked_text = asked_log.read_text(encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue(released, "the runner freed its lock")
+        self.assertIn("-p --agent forge:staff-engineer -n forge-dispatch-q-12 --output-format json", asked_text)
+        self.assertIn("stdin: 0", asked_text)
+        self.assertIn("body=Décision (staff-engineer, P1) par défaut (question-default-delay)", calls)
+        self.assertIn("labels[]=ready-for-agent", calls)

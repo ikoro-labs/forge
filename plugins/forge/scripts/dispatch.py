@@ -48,7 +48,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Mapping
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import NamedTuple
 
@@ -421,13 +421,13 @@ class Dispatcher:
         filled = template.replace("{feature}", feature.group(1) if feature else "")
         return shlex.split(filled.replace("{ticket}", str(number)).replace("{name}", name), posix=os.name != "nt")
 
-    def environment(self, number: int) -> Mapping[str, str]:
+    def environment(self, stem: str) -> Mapping[str, str]:
         """The environment of the agent: the tick's own, or the App's when `agent-login` or `agent-token-command` is there."""
         if not (self.config.get(agent_identity.LOGIN_KEY) or self.config.get(agent_identity.TOKEN_KEY)):
             return dict(os.environ)
         folder = handoff_trigger.state_dir() / "dispatch" / "env"
         folder.mkdir(parents=True, exist_ok=True)
-        return agent_identity.agent_env(self.config, os.environ, env_path=folder / f"{number}.sh", project=self.root)
+        return agent_identity.agent_env(self.config, os.environ, env_path=folder / f"{stem}.sh", project=self.root)
 
     def start(self, number: int, item: dict, relaunch: int | None) -> bool:
         """Claim ticket `number`, or relaunch it (`relaunch` is the number of this relaunch), and start its agent.
@@ -440,7 +440,7 @@ class Dispatcher:
         if argv is None:
             return False
         try:
-            env = self.environment(number)
+            env = self.environment(ticket)
             agent_lock.claim(self.root, ticket, os.getpid(), name)
         except agent_lock.LockHeld as held:
             print(f"CLAIM: #{number} laissé : {held}")
@@ -469,7 +469,7 @@ class Dispatcher:
         except Exception as error:  # noqa: BLE001 - whatever stops the claim undoes it, then the tick stops
             if pid is not None:
                 self.stop(pid)
-            self.undo(number, done, keep_lock=relaunch is not None)
+            self.undo(ticket, done, keep_lock=relaunch is not None)
             reason = "gh" if isinstance(error, (RuntimeError, ValueError)) else None
             raise Failure(f"revendication de #{number} défaite : {error}", reason) from error
         dispatch_trace.write("relaunch" if relaunch else "claim", self.project, ticket=number, attempt=(relaunch or 0) + 1)
@@ -477,7 +477,7 @@ class Dispatcher:
         self.started.append(number)
         return True
 
-    def undo(self, number: int, done: list[tuple[str, Callable[[], str]]], keep_lock: bool = False) -> None:
+    def undo(self, ticket: str, done: list[tuple[str, Callable[[], str]]], keep_lock: bool = False) -> None:
         """Undo what the tick set, last first, the lock after the rest; a step that fails is named, the others still run.
 
         A relaunch keeps the lock: it names the tick, dead once the tick ends, so the next tick sees a dead agent and
@@ -491,11 +491,11 @@ class Dispatcher:
                 left.append(what)
         if not keep_lock:
             try:
-                agent_lock.release(self.root, str(number))
+                agent_lock.release(self.root, ticket)
             except OSError:
                 left.append("le verrou local")
         if left:
-            print(f"CLAIM: #{number} défait en partie : {' et '.join(left)} à retirer à la main", file=sys.stderr)
+            print(f"CLAIM: #{ticket} défait en partie : {' et '.join(left)} à retirer à la main", file=sys.stderr)
 
     def pulls_of(self, number: int) -> list[dict]:
         """The pull requests whose body cites ticket `number`; the list of the repository is read once per tick."""
@@ -550,6 +550,92 @@ class Dispatcher:
             return made + 1
         return None
 
+    def settle(self, delay_text: str) -> None:
+        """A decider whose lock is dead did not finish: its question gets a reminder (never a second decider), then the lock goes.
+
+        Only a ticket that still waits (open, `needs-info`, no `needs-your-attention`) is reminded: one answered
+        meanwhile just loses the lock. A lock that is alive or unreadable is left alone.
+        """
+        for path in sorted(agent_lock.locks_dir(self.root).glob("q-*.json")):
+            if path.stem[2:].isdigit() and agent_lock.status(self.root, path.stem) == "dead":
+                item = question_delay.read_item(self.run_gh, self.project, int(path.stem[2:]))
+                held = question_delay.label_names(item)
+                if question_delay.kind_of(item) == "issue" and str(item.get("state", "open")).lower() == "open" and NEEDS_INFO in held and ATTENTION not in held:
+                    print(f"QUESTION: #{path.stem[2:]} : le décideur est mort sans verdict, rappel posé")
+                    question_delay.apply(question_delay.reminder(item, "le décideur s'est arrêté sans verdict", delay_text), self.run_gh, self.project)
+                agent_lock.release(self.root, path.stem)
+
+    def ask(self, now: datetime, delay: timedelta, delay_text: str) -> None:
+        """Start the runner of the oldest due question that an agent asked; at most one per tick, and no place is taken.
+
+        Due is `question_delay.questions` past the delay (what `question_delay.py due` lists), kept to the open tickets that
+        carry `needs-info` and not `needs-your-attention`, then to those with a G5 comment of `agent-login` after the last
+        default decision or reminder. A ticket whose lock `q-<n>` is held is left, and the next one is tried.
+        """
+        found = [(due, question) for question in question_delay.questions(self.project, self.run_gh) if (due := question.due_at(delay)) is not None and now >= due]
+        for _, question in sorted(found, key=lambda pair: (pair[0], pair[1].number)):
+            if question.kind != "issue" or NEEDS_INFO not in question.labels or ATTENTION in question.labels:
+                continue
+            comments = question_delay.gh_list(self.run_gh, self.project, f"{ISSUES}/{question.number}/comments?per_page=100")
+            asked = g5_of(comments, self.login())
+            if asked is not None and self.start_question(question.number, asked.decider):
+                return
+
+    def start_question(self, number: int, decider: str) -> bool:
+        """Claim the lock `q-<n>` with the tick's pid, launch the runner, attach its pid; False when the lock is held.
+
+        A failure undoes what was done (the runner stopped, the lock released) and raises `Failure`, as for an agent.
+        """
+        key, name = f"q-{number}", f"forge-dispatch-q-{number}"
+        try:
+            env = self.environment(key)
+            agent_lock.claim(self.root, key, os.getpid(), name)
+        except agent_lock.LockHeld as held:
+            print(f"QUESTION: #{number} laissé : {held}")
+            return False
+        except OSError as error:
+            raise Failure(f"verrou de la question #{number} impossible : {error}", None) from error
+        pid: int | None = None
+        try:
+            pid = self.launch([sys.executable, str(Path(__file__).resolve()), "question", str(self.root), str(number), decider], self.root, env)
+            started = handoff_header.process_start(pid)
+            if not started:
+                raise OSError(f"le pid {pid} a déjà disparu, sans heure de départ")
+            agent_lock.attach(self.root, key, pid, started, name)
+        except Exception as error:  # noqa: BLE001 - whatever stops the launch undoes it, then the tick stops
+            if pid is not None:
+                self.stop(pid)
+            self.undo(key, [])
+            raise Failure(f"décideur de #{number} défait : {error}", None) from error
+        print(f"QUESTION: #{number} : décideur `{decider}` lancé (pid {pid})")
+        return True
+
+    def questions(self, now: datetime) -> int:
+        """The decider part of the tick (F-0003 A58, A62): settle the dead deciders, then start one runner; the exit code.
+
+        `question-default-delay` and `run-limits` (as `origin/main` holds them) are the two keys it needs: one absent says
+        "sans objet" and decides nothing, and writes nothing on GitHub; one that cannot be read is code 2.
+        """
+        try:
+            loaded = question_delay.delay_of(self.config.get(question_delay.KEY))
+            memory, timeout = bounded_run.key_limits(self.config)
+        except ValueError as error:  # `DelayError` is one
+            print(f"TICK: clé illisible : {error}", file=sys.stderr)
+            return UNREADABLE
+        for name, found in ((question_delay.KEY, loaded), ("run-limits", memory and timeout)):
+            if found is None:
+                print(f"TICK: sans objet (clé `{name}` absente) : aucun décideur lancé")
+                return DONE
+        assert loaded is not None
+        try:
+            self.settle(loaded[1])
+            self.ask(now, loaded[0], loaded[1])
+        except (RuntimeError, ValueError) as error:
+            raise Failure(f"gh en échec : {error}") from error
+        except OSError as error:
+            raise Failure(f"verrou de question illisible : {error}", None) from error
+        return DONE
+
     def run(self, ordered: list[sla.Ticket], items: list[dict], claimed: list[dict], free: int) -> None:
         """Relaunch the dead agents, then claim and launch the tickets of `ordered`, in order, while a place is free.
 
@@ -569,7 +655,7 @@ class Dispatcher:
             raise Failure(f"gh en échec : {error}") from error
 
 
-def tick(project: Path, run: Runner, launch: Launcher, stop: Stopper) -> int:
+def tick(project: Path, run: Runner, launch: Launcher, stop: Stopper, now: datetime | None = None) -> int:
     """One tick on `project`, the code it exits with."""
     try:
         config = usine.read_config_at(project, usine.MAIN_REF)
@@ -614,6 +700,7 @@ def tick(project: Path, run: Runner, launch: Launcher, stop: Stopper) -> int:
     code, reason = DONE, None
     try:
         boss.run(ordered, items, claimed, free)
+        code = boss.questions(now or datetime.now(timezone.utc))
     except Failure as failure:
         print(f"TICK: {failure}", file=sys.stderr)
         code, reason = GH_FAILED, failure.reason

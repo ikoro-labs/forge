@@ -83,10 +83,10 @@ class ClaimCase(TickCase):
         process.wait()
         return process.pid
 
-    def lock_file(self, where: Path, number: int) -> Path:
+    def lock_file(self, where: Path, number: int | str) -> Path:
         return lock_path(Path(os.path.realpath(where)), str(number))
 
-    def put_lock(self, where: Path, number: int = 12, live: bool = False, text: str | None = None) -> None:
+    def put_lock(self, where: Path, number: int | str = 12, live: bool = False, text: str | None = None) -> None:
         """A lock an earlier tick left: dead by default, held by this process when `live`, or `text` as it stands."""
         path = self.lock_file(where, number)
         path.parent.mkdir(parents=True, exist_ok=True)
