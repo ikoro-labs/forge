@@ -404,7 +404,7 @@ def answer(project: Path, number: int, decider: str, run: Runner, execute: Execu
 
 
 class Failure(Exception):
-    """The tick stops here with code 1. `reason` is the word of the trace line, None when it is not `gh`."""
+    """The tick stops here with code 1, or with the code a part before it already set. `reason` is the word of the trace line, None when it is not `gh`."""
 
     def __init__(self, message: str, reason: str | None = "gh") -> None:
         super().__init__(message)

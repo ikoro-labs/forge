@@ -682,7 +682,10 @@ décideur d'une question (`dispatch.py question`) n'a pas d'arbre : il reste dan
 **Défaire.** Un arbre que la revendication vient de créer est retiré si elle est défaite, par `git worktree remove` sans
 `--force` : si l'agent y avait déjà écrit, l'arbre reste, `à retirer à la main` le nomme, et le reste du défaire s'exécute. Un
 arbre repris n'est jamais retiré par le défaire. Un `git worktree add` qui échoue (un dossier déjà là qui n'est pas un arbre)
-défait la revendication avant toute écriture de `gh`, code 1, sans lancement.
+défait la revendication avant toute écriture de `gh`, code 1, sans lancement. Un `git worktree add` qui échoue à mi-chemin ou que
+le délai de 60 s tue peut laisser un dossier avec son fichier `.git` et une entrée `.git/worktrees/<nom>`, parfois verrouillée
+(`initializing`) : le tick retire alors ce que cet appel a fait, dossier et entrée, jamais un dossier qui existait avant (il garde
+ce qu'il contenait). Sans cela, le lancement suivant aurait repris ce reste comme l'arbre d'un agent.
 
 **Le retrait (Q9).** À la fin de chaque tick, après les questions, le tick relit chaque `forge-dispatch-<n>` de ce dossier et
 le retire quand tout est vrai : le ticket est fermé (une lecture de `gh` par arbre), aucun verrou vivant ou illisible n'est à
@@ -712,7 +715,11 @@ pendant l'attente est attendu comme tout tour tenu. `release-review <projet>` li
 sinon). Une session morte libère le tour d'elle-même : `claim` reprend un verrou mort. Comme `forge:qc` attend avant ses
 relevés de `HEAD`, de `git status` et de la configuration locale, l'attente ne peut pas faire échouer le contrôle d'état.
 
-**Écarts et limites.** Aucune borne n'est écrite pour la durée d'un tour : une session qui oublie de libérer, et qui vit, bloque
+**Écarts et limites.** Deux ticks qui se chevauchent peuvent chacun lire une zone libre avant que l'un des deux ait pris son
+verrou : le contrôle de zone précède `claim`, et le verrou est par ticket (`O_CREAT | O_EXCL` n'arbitre que deux ticks sur le même
+ticket), donc deux tickets d'une même zone peuvent partir ensemble. Rien ne l'empêche dans le code ; le minuteur de l'hôte ne doit
+pas lancer un tick avant la fin du précédent. Quand le retrait d'un arbre échoue sur une lecture de `gh` après une question dont
+la clé était illisible (code 2), le code reste 2, le premier qui n'est pas 0 ; la trace dit alors `gh` comme raison. Aucune borne n'est écrite pour la durée d'un tour : une session qui oublie de libérer, et qui vit, bloque
 les relectures des autres jusqu'à sa fin. La spec (A64) fait attendre le ticket « que la zone se libère » : le tick ne
 trace rien pour un ticket laissé, seule la sortie le dit. Un arbre dont le ticket est fermé après une fusion en `squash`, sa
 branche distante supprimée et son suivi local retiré, n'a plus son commit sur aucune branche distante : il reste (lu dans le code, non essayé). Un arbre
