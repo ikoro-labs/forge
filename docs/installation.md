@@ -600,7 +600,8 @@ l'ensemble des clés protégées est `SENSITIVE_KEYS`, au même endroit.
 `tests/test_usine_read_config.py`, `tests/test_usine_readers_guard_file.py`, `tests/test_usine_base.py` et
 `tests/test_never_weaken.py` (dépôts jetables, `HOME` jeté, les scripts joués comme des processus), sous Linux
 seulement. Ce dépôt a déplacé ses clés (partie 3 du plan, une fois la version qui porte ces lecteurs épinglée) :
-les douze qu'il déclare (`accepting-human`, `agent-autonomy`, `run-limits`, `run-budget`, `ticket-pr-cap`,
+les quatorze qu'il déclare (`accepting-human`, `agent-autonomy`, `agent-login`, `agent-token-command`, `run-limits`,
+`run-budget`, `ticket-pr-cap`,
 `ticket-pr-cap-since`, `ticket-pr-cap-exempt`, `ticket-pr-cap-small`, `slo`, `budget-action`, `e2e-run-limits` et `protected-path`) sont
 dans son `docs/agents/usine-gardes.md`, qui est son `protected-path` et sa ligne de `.github/CODEOWNERS`, et
 `usine.md` ne porte plus que des clés libres (une PR ordinaire le change). Non tenu ici : `--usine-tete` de
