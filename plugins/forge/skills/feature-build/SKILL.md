@@ -380,7 +380,17 @@ phrase que le script a rendue ; un second échec se traite comme `RESULT: FAILED
   question revient, commente le ticket, pose `needs-info`, retire `ready-for-agent`,
   `agent-claimed` et l'assignation, et continue. Aucune question n'arrête le passage.
 - `RESULT: FAILED` : commente le ticket avec la commande et sa sortie, retire `agent-claimed` et
-  l'assignation. **Arrêt sur incident.**
+  l'assignation. **Arrêt sur incident.** `COMMAND: agent-clock` fait exception, ci-dessous.
+- `RESULT: FAILED` avec `COMMAND: agent-clock` : `guard_agent_clock` a arrêté le coder à la minute d'arrêt de
+  la clé `agent-clock`. Ce n'est pas un incident, ni ici ni à l'étape 3. Premier arrêt d'une partie : après les
+  contrôles d'avant lancement, lance un `forge:coder` neuf sur la même partie, qui repart de la branche poussée
+  (la consigne de « La reprise », dans la section de l'agent épinglé ; sans branche poussée, de la base) et reprend la même PR en
+  mode sync ou correction. Le worktree modifié de l'agent arrêté reste, tu n'y touches pas. Second arrêt sur la
+  même partie : commente le ticket (ce qui est poussé et ce qui reste, lus du `STATE`), pose
+  `needs-your-attention` sur le ticket et sur sa PR quand elle existe, retire `agent-claimed` et l'assignation,
+  libère le verrou du ticket
+  (`uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/hooks/agent_lock.py" release . <n>`, code 1 quand
+  la session n'en tient pas) ; le ticket quitte la file de ce passage et tu passes au ticket suivant.
 
 ## 3. Relire et fusionner, une PR à la fois
 
@@ -392,8 +402,9 @@ Jamais deux `/forge:qc` en même temps : la fusion est sérielle. Prends la prem
    - Non : lance un `forge:coder` en **mode sync** (au premier plan, `isolation: worktree`) avec la
      PR, le ticket et la base, `model: haiku` et la ligne `MODE: sync`. Lis sa sortie comme à
      l'étape 2. `RESULT: PR` : étape 3.2. `RESULT: BLOCKED` avec `QUESTION: conflict in ...` :
-     relance-le une fois sans `model` ni la ligne, sur Sonnet. Un autre `BLOCKED`, ou `FAILED` :
-     commente la PR, pose `needs-your-attention`, **arrêt sur incident**.
+     relance-le une fois sans `model` ni la ligne, sur Sonnet. Un autre `BLOCKED`, ou
+     `FAILED` hors `COMMAND: agent-clock` (étape 2) : commente la PR, pose `needs-your-attention`,
+     **arrêt sur incident**.
 
    Une PR se remet à jour avant sa revue, jamais après son verdict : `forge:qc-gate` doit mesurer
    la tête qui fusionnera.
@@ -408,13 +419,13 @@ Jamais deux `/forge:qc` en même temps : la fusion est sérielle. Prends la prem
    `SendMessage`, s'il est encore joignable. Après le REJECT du tour 2, la correction jugée au
    tour 3 part sur un coder neuf, `model: opus` et la ligne `ESCALATION: #<PR> round 3`.
    Lis sa sortie comme à l'étape 2 ; `BLOCKED` ou
-   `FAILED` : **arrêt sur incident**. Tu ne corriges rien toi-même. Puis `/forge:qc` reprend au
-   tour suivant.
+   `FAILED` hors `COMMAND: agent-clock` (étape 2) : **arrêt sur incident**. Tu ne corriges rien toi-même. Puis
+   `/forge:qc` reprend au tour suivant.
 
    **CI rouge** (`ci_wait.py`, code 1) : ni verdict ni tour de revue consommé. La correction revient de la même
    façon à un `forge:coder` en mode correction, avec la PR, le ticket, la base et les noms des checks rouges à la
-   place du verdict ; `BLOCKED` ou `FAILED` : **arrêt sur incident**. Puis `/forge:qc` reprend sur la nouvelle
-   tête. Au troisième rouge d'un même check, ou sur un code 2 ou 3 : `needs-your-attention`, la PR sort de la
+   place du verdict ; `BLOCKED` ou `FAILED` hors `COMMAND: agent-clock` (étape 2) : **arrêt sur incident**. Puis
+   `/forge:qc` reprend sur la nouvelle tête. Au troisième rouge d'un même check, ou sur un code 2 ou 3 : `needs-your-attention`, la PR sort de la
    file, et ce n'est pas un arrêt sur incident : le passage continue.
 
 Après `/forge:qc` :
@@ -428,8 +439,9 @@ Après `/forge:qc` :
   incident »), qui passe avant le compte rendu.
 - **Stopped in round 3** (`needs-your-attention`, PR open): the ticket leaves the queue of this
   pass; the human decides, and only their grant (`GRANTED:`) opens a round 4.
-- **`needs-your-attention` sans fusion**, ou fusion refusée, hors l'arrêt de la CI de l'étape 3 et les
-  arrêts sur budget d'une PR (étape 4) : **arrêt sur incident**.
+- **`needs-your-attention` sans fusion**, ou fusion refusée, hors l'arrêt de la CI de l'étape 3, les
+  arrêts sur budget d'une PR (étape 4) et l'arrêt de l'horloge d'un juge après sa relance (la PR sort de la
+  file, le passage continue) : **arrêt sur incident**.
 - **Après chaque fusion**, relance
   `uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/scripts/question_delay.py" due <projet>`
   (l'étape 0.9) et traite chaque ligne `ECHUE:` comme là : la revue et la fusion ont pris du temps, et une question a pu
@@ -711,6 +723,6 @@ contrat, un schéma ou une règle du `CLAUDE.md`) ne part pas à `forge:staff-en
    `needs-your-attention`, puis arrête-toi.
 
 **L'arrêt.** Quand la PR est fusionnée, ou que son verdict est posté (un `ACCEPT` sur un chemin protégé qui
-attend l'humain, l'arrêt du tour 3, `needs-your-attention`), ou sur l'arrêt de la CI de l'étape 3, ou sur un arrêt sur incident, tu rends compte en
+attend l'humain, l'arrêt du tour 3, `needs-your-attention`), ou sur l'arrêt de la CI de l'étape 3, ou sur un second arrêt de l'horloge (coder ou juge), ou sur un arrêt sur incident, tu rends compte en
 une ligne du tableau de l'étape 6 et tu t'arrêtes : tu ne lances aucun autre ticket, ni la revue de bout en
 bout (étapes 3 bis et 5), que mène la session de la feature sans `--ticket`.

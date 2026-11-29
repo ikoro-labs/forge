@@ -1163,7 +1163,7 @@ et `SendMessage`.
 - **Après un arrêt**, un coder rend `RESULT: FAILED` avec `COMMAND: agent-clock` ; `forge:feature-build`
   lance un coder neuf sur la même partie, depuis la branche poussée, et au second arrêt pose
   `needs-your-attention`. Un juge arrêté ne rend aucun verdict : `forge:qc` le relance une fois, sans
-  consommer de tour.
+  consommer de tour, et pose la même étiquette au second arrêt.
 - **L'état** est dans `$CLAUDE_PLUGIN_DATA/agent-clock/`, un fichier par agent, que rien ne purge.
 - **Échec fermé** : une valeur illisible, un état illisible ou impossible à écrire, un événement illisible ou
   une panne du script refusent l'appel. La panne du script refuse aussi les appels de la session principale :

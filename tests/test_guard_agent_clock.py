@@ -19,7 +19,7 @@ from typing import NamedTuple
 from unittest import mock
 
 import support  # puts the hooks on sys.path and redirects the refusals journal
-from guard_agent_clock import main
+from guard_agent_clock import STOP, main
 from test_usine_guard_file import (
     GUARD_PATH,
     USINE,
@@ -245,6 +245,72 @@ class FailsClosed(AgentClock):
             for raw in ("", "not json", "[1]", "null"):
                 with self.subTest(raw=raw):
                     self.assertRefused(agent.send(0, raw), "could not read the event")
+
+
+def skill(name: str, start: str, end: str) -> str:
+    """The text of the skill `name` from `start` to `end`, on one line."""
+    text = (support.PLUGIN / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+    part = text[text.index(start) :]
+    return " ".join(part[: part.index(end)].split())
+
+
+class TheSkillsSayWhatAStopDoes(unittest.TestCase):
+    def assertSays(self, text: str, *phrases: str) -> None:  # noqa: N802 - named like the assertions of unittest
+        for phrase in phrases:
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
+    def stopped_coder(self) -> str:
+        launch = skill("feature-build", "## 2. Lancer les coders", "## 3. Relire et fusionner")
+        self.assertIn("- `RESULT: FAILED` avec `COMMAND: agent-clock`", launch)
+        return launch.split("- `RESULT: FAILED` avec `COMMAND: agent-clock`", 1)[1]
+
+    def test_f0003_a5_a_first_stop_of_a_coder_is_no_incident_and_a_new_coder_takes_the_pushed_branch(self) -> None:
+        """F-0003 A5: no incident; a new coder on the same part, from the pushed branch, the worktree left."""
+        self.assertSays(
+            self.stopped_coder(),
+            "pas un incident",
+            "un `forge:coder` neuf sur la même partie",
+            "repart de la branche poussée",
+            "Le worktree modifié de l'agent arrêté reste",
+        )
+
+    def test_f0003_a5_a_second_stop_leaves_the_ticket_to_the_human_and_the_pass_goes_on(self) -> None:
+        """F-0003 A5: comment, label on ticket and PR, claim and lock released, next ticket."""
+        self.assertSays(
+            self.stopped_coder(),
+            "Second arrêt sur la même partie",
+            "ce qui est poussé et ce qui reste",
+            "`needs-your-attention` sur le ticket et sur sa PR",
+            "retire `agent-claimed` et l'assignation",
+            'agent_lock.py" release . <n>',
+            "passes au ticket suivant",
+        )
+
+    def test_f0003_a5_a_sync_or_a_fix_stopped_by_the_clock_is_no_incident(self) -> None:
+        """F-0003 A5: the incident stops of the review step leave out `COMMAND: agent-clock`."""
+        review = skill("feature-build", "## 3. Relire et fusionner", "## 3 bis.")
+        self.assertEqual(review.count("`FAILED` hors `COMMAND: agent-clock` (étape 2)"), 3)
+        self.assertIn("l'arrêt de l'horloge", review.split("`needs-your-attention` sans fusion", 1)[1])
+
+    def test_f0003_a5_a_pinned_agent_stops_on_the_second_stop(self) -> None:
+        """F-0003 A5: a pinned agent has no next ticket: the second stop ends it."""
+        pinned = skill("feature-build", "**L'arrêt.** Quand la PR est fusionnée", "sans `--ticket`.")
+        self.assertIn("sur un second arrêt de l'horloge", pinned)
+
+    def test_f0003_a5_a_stopped_judge_gives_no_verdict_and_no_round_and_is_launched_once_more(self) -> None:
+        """F-0003 A5: the line the refusal asks of a judge is the one `qc` reads; one relaunch, then the label."""
+        line = "agent-clock: stopped, no verdict"
+        self.assertIn(line, STOP)
+        self.assertSays(
+            skill("qc", "## Étapes", "## Autonomie"),
+            f"**Un juge arrêté par l'horloge.** Un rapport qui s'ouvre par `{line}`",
+            "aucun verdict posté, aucun tour de revue consommé",
+            "Relance une fois",
+            "Second arrêt",
+            "`needs-your-attention` sur la PR et sur son ticket",
+            "`release-review <projet>`",
+        )
 
 
 def declared(event: str) -> dict[str, object]:

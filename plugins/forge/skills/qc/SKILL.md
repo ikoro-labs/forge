@@ -136,6 +136,13 @@ fait pas. Puis :
 3. **Juger.** Lance l'agent `forge:qc-conf` avec le numéro de PR, le tour, le tableau de
    `forge:qc-gate` recopié tel quel, et aux tours 2 et 3 les bloqueurs du tour précédent. Ne lui impose pas
    d'autre format que le sien.
+
+   **Un juge arrêté par l'horloge.** Un rapport qui s'ouvre par `agent-clock: stopped, no verdict`
+   (`forge:qc-gate`, rejeu des sondes compris, ou `forge:qc-conf`, arrêté par `guard_agent_clock` à la minute
+   d'arrêt de la clé `agent-clock`) n'est ni un tableau ni un verdict : aucun verdict posté, aucun tour de revue
+   consommé, et le script de l'étape 4 ne le lit pas. Relance une fois un agent neuf du même nom, avec la même
+   entrée, après le contrôle du budget de la PR. Second arrêt : pose `needs-your-attention` sur la PR et sur son
+   ticket, avec un commentaire qui nomme le juge arrêté, libère le tour (`release-review <projet>`), arrête-toi.
 4. **Lire le verdict.** Écris-le dans un fichier, puis :
 
    ```
