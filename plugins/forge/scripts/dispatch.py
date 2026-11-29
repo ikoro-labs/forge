@@ -590,14 +590,18 @@ class Dispatcher:
     def ask(self, now: datetime, delay: timedelta, delay_text: str) -> None:
         """Start the runner of the oldest due question that an agent asked; at most one per tick, and no place is taken.
 
-        Due is `question_delay.questions` past the delay (what `question_delay.py due` lists), kept to the open tickets that
-        carry `needs-info` and not `needs-your-attention`, then to those with a G5 comment of `agent-login` after the last
-        default decision or reminder. A ticket whose lock `q-<n>` is held is left, and the next one is tried.
+        The list of `needs-info` gives the candidates (open tickets, not `needs-your-attention`) and nothing else is read
+        when there is none: the events and comments are read for them alone (spec section 15). Due is
+        `question_delay.questions` past the delay (what `question_delay.py due` lists), then the tickets with a G5 comment
+        of `agent-login` after the last default decision or reminder. A ticket whose lock `q-<n>` is held is left, and the
+        next one is tried.
         """
-        found = [(due, question) for question in question_delay.questions(self.project, self.run_gh) if (due := question.due_at(delay)) is not None and now >= due]
+        listed = question_delay.gh_list(self.run_gh, self.project, f"{ISSUES}?state=open&labels={NEEDS_INFO}&per_page=100")
+        candidates = {item["number"] for item in listed if isinstance(item.get("number"), int) and question_delay.waits(item)}
+        if not candidates:
+            return
+        found = [(due, question) for question in question_delay.questions(self.project, self.run_gh, only=candidates) if (due := question.due_at(delay)) is not None and now >= due]
         for _, question in sorted(found, key=lambda pair: (pair[0], pair[1].number)):
-            if question.kind != "issue" or NEEDS_INFO not in question.labels or ATTENTION in question.labels:
-                continue
             comments = question_delay.gh_list(self.run_gh, self.project, f"{ISSUES}/{question.number}/comments?per_page=100")
             asked = g5_of(comments, self.login())
             if asked is not None and self.start_question(question.number, asked.decider):

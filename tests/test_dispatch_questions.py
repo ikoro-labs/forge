@@ -368,6 +368,18 @@ class Ticking(ClaimCase):
                 code, out, err, gh = self.tick(where, self.gh_of(found))
             self.assertEqual((code, self.launch.calls, gh.sent), (0, [], []), out + err)
 
+    def test_b_only_the_candidates_cost_a_read_of_their_events_and_comments(self) -> None:
+        """F-0003 (letter b, spec section 15): a PR, a flagged ticket, a `ready-for-human` one: no events, no comments read."""
+        pr = ticket(13, labels=("needs-info",), pull_request=True)
+        others: tuple[tuple[dict, list[dict], list[dict]], ...] = (self.question(14, labels=("needs-info", ATTENTION)), self.question(15, labels=("ready-for-human",)), (pr, [], []))
+        with project(qworld()) as where:
+            _, _, _, gh = self.tick(where, self.gh_of(self.question(12), *others))
+        touched = {int(found.group(1)) for call in gh.calls if (found := re.search(r"issues/(\d+)/(?:events|comments)", " ".join(call)))}
+        self.assertEqual(touched, {12})
+        with project(qworld()) as where:
+            _, _, _, gh = self.tick(where, self.gh_of(*others))
+        self.assertEqual([call for call in gh.calls if re.search(r"issues/\d+/(?:events|comments)", " ".join(call))], [])
+
     def test_b_the_oldest_wait_goes_first_and_one_decider_starts_per_tick(self) -> None:
         """F-0003 (letter f): two questions are due; the one that waited longest is decided, the other waits for the next tick."""
         with project(qworld()) as where:
