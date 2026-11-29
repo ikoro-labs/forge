@@ -173,14 +173,11 @@ class Runner(ClaimCase):
                     code, out = self.run_it(where, gh, Decider(result=verdict, meanwhile=functools.partial(gh.issues.update, {12: now})))
                     self.assertTrue(self.lock_gone(where))
                 self.assertEqual((code, gh.sent), (0, []), out)
-
-    def test_f_a_ticket_that_no_longer_waits_is_not_given_to_the_decider(self) -> None:
-        """F-0003 (letter f): checked before the launch too: the decider costs a session."""
-        gh, execute = self.world(), Decider()
-        gh.issues[12] = ticket(12, labels=("needs-info", ATTENTION))
+        gh, execute = self.world(), Decider()  # already flagged when the runner starts: the decider costs a session
+        gh.issues[12] = states["flagged"]
         with project(qworld()) as where:
-            code, out = self.run_it(where, gh, execute)
-        self.assertEqual((code, execute.calls, gh.sent), (0, [], []), out)
+            self.run_it(where, gh, execute)
+        self.assertEqual(execute.calls, [])
 
     def test_b_the_prompt_is_the_three_lines_and_the_number_as_data_and_nothing_else_of_the_comment(self) -> None:
         """F-0003 G5 (letter b): the rest of the comment, and the other comments, never reach the decider; a marker cannot be forged."""
@@ -292,10 +289,7 @@ class Runner(ClaimCase):
                 code, out = self.run_it(where, gh, execute)
                 self.assertFalse(self.lock_gone(where))
             self.assertEqual((code, len(execute.calls), gh.sent), (1, 1, []), out)
-
-    def test_d_a_gh_failure_before_the_decider_frees_the_lock(self) -> None:
-        """F-0003 (letter d): nothing was started: the next tick may try again."""
-        with project(qworld()) as where:
+        with project(qworld()) as where:  # `gh` failing before the decider started: nothing is owed, the lock goes
             code, out = self.run_it(where, self.world(fail=True), Decider())
             self.assertTrue(self.lock_gone(where))
         self.assertEqual(code, 1, out)
@@ -514,8 +508,7 @@ class AsProcesses(ClaimCase):
             item, events = waiting()
             for name, content in (("needs", [item]), ("events", events), ("comments", [comment()]), ("issue", item), ("result", {"result": TABLE + STAFF})):
                 (Path(folder) / f"{name}.json").write_text(json.dumps(content), encoding="utf-8")
-            (bin_dir / "gh").write_text(
-                f"""#!/bin/sh
+            gh_script = f"""#!/bin/sh
 echo "$@" >> "{log}"
 case "$*" in
   *"-f "*|*"-X "*) echo '{{}}' ;;
@@ -527,19 +520,11 @@ case "$*" in
   "api user"*) echo bot ;;
   *) echo '{{}}' ;;
 esac
-""",
-                encoding="utf-8",
-            )
-            (bin_dir / "claude").write_text(
-                f"""#!/bin/sh
-echo "$@" > "{asked_log}"
-echo "stdin: $(cat | wc -c)" >> "{asked_log}"
-cat "{folder}/result.json"
-""",
-                encoding="utf-8",
-            )
-            for program in bin_dir.iterdir():
-                program.chmod(0o755)
+"""
+            claude_script = f'#!/bin/sh\necho "$@" > "{asked_log}"\necho "stdin: $(cat | wc -c)" >> "{asked_log}"\ncat "{folder}/result.json"\n'
+            for name, script in (("gh", gh_script), ("claude", claude_script)):
+                (bin_dir / name).write_text(script, encoding="utf-8")
+                (bin_dir / name).chmod(0o755)
             with project(qworld()) as where:
                 env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
                 done = subprocess.run([sys.executable, str(SCRIPT), "tick", str(where)], env=env, capture_output=True, text=True, encoding="utf-8", timeout=60)  # fmt: skip

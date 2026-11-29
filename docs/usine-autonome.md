@@ -638,40 +638,44 @@ le suivant lance un second agent : la fenêtre n'est pas fermée.
 
 Après la partie ticket, le tick lance au plus un décideur, pour la plus ancienne question échue.
 
-**Quelle question.** Une issue (jamais une PR) ouverte qui porte `needs-info` et pas `needs-your-attention`, dont
-l'attente a passé `question-default-delay` (ce que `question_delay.py due` liste), et dont le dernier commentaire G5
-(`Question :`, `Recommandation :`, `Décideur :`) est postérieur au dernier commentaire dont la première ligne dit
-`(question-default-delay)`. Seul compte un commentaire de `agent-login`, sans cette clé du compte du jeton du tick,
-sans tenir compte de la casse ni de `[bot]` : un inconnu peut écrire sur un dépôt public. Un `Décideur :` absent ou
-autre que `product-owner` vaut `staff-engineer`. Le tick ne garde aucun état entre deux passes que ces verrous.
+**Quelle question.** Une issue (jamais une PR) ouverte avec `needs-info` et sans `needs-your-attention`, dont l'attente a
+passé `question-default-delay` (ce que `question_delay.py due` liste), et un commentaire G5 (`Question :`, `Recommandation :`,
+`Décideur :`) postérieur au dernier commentaire dont la première ligne dit `(question-default-delay)`. Le tick lit la liste
+`needs-info`, garde les candidats, et ne lit les événements et les commentaires que des candidats. Seul compte un
+commentaire de `agent-login` (sans cette clé, du compte du jeton), quelles que soient la casse et la présence de `[bot]` :
+un inconnu peut écrire sur un dépôt public. Un `Décideur :` absent ou autre que `product-owner` vaut `staff-engineer`.
+**Lecture d'A58 :** une feature pose un commentaire par question, et `route` rendrait le ticket prêt avec les autres sans
+réponse ; si plusieurs commentaires G5 de l'agent attendent, aucun décideur n'est lancé, le tick pose une fois un rappel
+(plusieurs questions) et `needs-your-attention`.
 
 **Le lancement.** Le tick prend le verrou `q-<n>` avec son pid, lance détachée `dispatch.py question <projet> <n>
 <décideur>` (environnement de l'App, fichier `q-<n>.sh`), puis écrit le pid du coureur sur le verrou ; un échec défait
-l'un et l'autre, comme pour un agent (code 1). Aucune place n'est prise : `agent-slots` ne compte que les verrous de
-tickets, et la ligne `tick` de la trace ne compte que les agents de tickets. Mêmes gardes que le reste du tick (clés,
-autonomie, pause). Le coureur attend que le verrou porte son pid, lance `claude -p --agent forge:<décideur> -n
-forge-dispatch-q-<n> --output-format json` sous `bounded_run.py` et `run-limits`, ne reçoit en entrée que les trois
-lignes G5 et le numéro, entre `<<<DONNEES` et `DONNEES>>>`, applique `question_delay.py route --apply`, puis libère son
-verrou, jamais celui d'un autre.
+l'un et l'autre (code 1), comme pour un agent. Aucune place n'est prise, et la ligne `tick` de la trace ne compte que les
+agents de tickets. Mêmes gardes que le reste du tick. Le coureur attend que le verrou porte son pid, lance
+`claude -p --agent forge:<décideur> -n forge-dispatch-q-<n> --output-format json` sous `bounded_run.py` et `run-limits`, ne
+lui donne que les trois lignes G5 et le numéro entre `<<<DONNEES` et `DONNEES>>>` (chaque `<<<` et `>>>` est ôté des
+lignes), puis applique le verdict avec le délai que le tick a lu sur `origin/main`.
 
-**Écart à A58.** Le décideur n'est pas lancé par la session qui a posé la question mais par le tick : la lettre de A58
-suppose une session ouverte, que le ticket 5 ne garde que 780 secondes.
+**Écart à A58.** Le décideur n'est pas lancé par la session qui a posé la question mais par le tick : A58 suppose une
+session ouverte, que le ticket 5 ne garde que 780 secondes.
 
-**Quand le décideur échoue.** Délai dépassé, code non nul ou verdict illisible : un rappel (`(question-default-delay)`)
-et `needs-your-attention`. Code 120 de `bounded_run` (poste hors budget) : rien n'est posté, la question reste échue. Un
-verrou `q-<n>` mort que le tick trouve est réglé par un rappel, jamais relancé, puis libéré ; vivant ou illisible, il est
-laissé.
+**Pendant le décideur.** Le coureur relit le ticket avant le lancement et avant toute écriture : sans `needs-info`, avec
+`needs-your-attention` ou fermé (l'humain a répondu), il n'écrit rien et libère son verrou. Délai dépassé, code non nul,
+lancement impossible ou verdict illisible : un rappel et `needs-your-attention`. Code 120 de `bounded_run` : rien n'est
+posté, la question reste échue. Si le décideur a tourné et qu'aucune décision ni aucun rappel n'a pu s'écrire (`gh` en
+échec, erreur imprévue), le coureur **garde** son verrou, que le tick suivant trouve mort et règle par un rappel : jamais
+un second décideur. Écart au « libéré dans un `finally` » de la décision. Un verrou `q-<n>` mort est réglé de même (rappel
+si le ticket attend encore, puis libéré) ; vivant ou illisible, il est laissé.
 
-**Clés absentes.** `question-default-delay` absente (A62) : « sans objet », aucun décideur, aucune lecture de
-question. `run-limits` absente : « sans objet (clé `run-limits` absente) », rien n'est lancé ni écrit sur GitHub.
-Dans les deux cas la partie ticket a eu lieu et le code reste 0 ; une clé illisible sort en code 2.
+**Clés absentes.** `question-default-delay` absente (A62) : « sans objet », aucune lecture de question. `run-limits`
+absente : « sans objet (clé `run-limits` absente) », rien n'est lancé ni écrit sur GitHub. Dans les deux cas la partie
+ticket a eu lieu et le code reste 0 ; une clé illisible sort en code 2.
 
-**La trace.** `question_delay.apply` écrit une ligne `question` (ticket, cas, première ligne de la recommandation sur
-200 signes au plus, action) une fois GitHub d'accord, jamais un jeton, une commande ni un corps de commentaire ; une trace
-qui ne s'écrit pas ne change aucune décision.
+**La trace.** `question_delay.apply` écrit une ligne `question` (ticket, cas, première ligne de la recommandation sur 200
+signes au plus, action) une fois GitHub d'accord, sans jeton, commande ni corps de commentaire ; une trace qui ne s'écrit
+pas ne change aucune décision.
 
-**Essayé, pas essayé.** Essayé sous Linux : un `gh`, un lanceur et un décideur injectés, puis le tick comme processus
-avec un faux `gh` et un faux `claude` en tête du `PATH`. Pas essayé : un vrai `claude`, `forge:product-owner`, un vrai
-`gh`, Windows et macOS. Si le tick est tué entre le lancement et l'écriture du pid, le coureur attend en vain son verrou ;
-la fenêtre n'est pas fermée. Lacune connue, non bornée par la spec : question, décision par défaut, agent, nouvelle
-question.
+**Essayé, pas essayé.** Sous Linux : un `gh`, un lanceur et un décideur injectés, puis le tick comme processus avec un faux
+`gh` et un faux `claude` en tête du `PATH`. Pas essayé : un vrai `claude`, `forge:product-owner`, un vrai `gh`, Windows,
+macOS. Un tick tué entre le lancement et l'écriture du pid laisse le coureur attendre en vain son verrou. Lacune connue :
+question, décision par défaut, agent, nouvelle question.

@@ -21,10 +21,8 @@ A comment with the marker `<!-- forge-dispatch relaunch <n> -->` is posted befor
 comments, it keeps no state. At `dispatch-relaunch-cap` the ticket loses `agent-claimed` and its assignee and gains
 `needs-your-attention`; without the key it gains the label alone, and nothing is relaunched.
 
-Then the tick asks the questions an agent left (part 8c, A58, A60 to A62): the oldest due one, at most one per tick, takes
-the lock `q-<n>` (no place) and a detached `dispatch.py question <project> <n> <decider>`, which runs
-`claude -p --agent forge:<decider>` under `bounded_run` and `run-limits`, then `question_delay.py route --apply`, then
-frees its own lock. `question-default-delay` and `run-limits` absent: "sans objet", nothing decided, code 0.
+Then the tick asks the oldest due question an agent left (part 8c, A58, A60 to A62), one per tick, under the lock `q-<n>`
+(no place): a detached `dispatch.py question` runs the decider under `run-limits`, then applies its verdict.
 
 The keys. `dispatch-tick` (a delay, in the units of `question-default-delay`; the host's timer reads its
 value, the tick reads that it is there), `dispatch-command` and `agent-slots` (an integer above zero). A key
@@ -382,11 +380,7 @@ def decide(root: Path, number: int, decider: str, run: Runner, execute: Executor
 
 
 def answer(project: Path, number: int, decider: str, run: Runner, execute: Executor, sleep: Callable[[float], None] = time.sleep) -> int:
-    """The runner the tick launches for a due question (`dispatch.py question`): decide it, then free its own lock.
-
-    The lock `q-<n>` is freed only once it names this process (one that names another is left), and in every case
-    but one: the decider ran and no decision or reminder got through (`decide` says so).
-    """
+    """The runner the tick launches (`dispatch.py question`): decide, then free its own lock, kept when `decide` says so."""
     root, key = Path(handoff_header.main_checkout_path(project)), f"q-{number}"
     if not holds(root, key, sleep):
         print(f"QUESTION: #{number} laissé : le verrou `{key}` n'est pas à ce processus")
@@ -576,11 +570,8 @@ class Dispatcher:
         return None
 
     def settle(self, delay_text: str) -> None:
-        """A decider whose lock is dead did not finish: its question gets a reminder (never a second decider), then the lock goes.
-
-        Only a ticket that still waits (open, `needs-info`, no `needs-your-attention`) is reminded: one answered
-        meanwhile just loses the lock. A lock that is alive or unreadable is left alone.
-        """
+        """A dead `q-<n>` lock: the decider did not finish. A ticket that still waits gets a reminder (never a second
+        decider), then the lock goes; a live or unreadable lock is left."""
         for path in sorted(agent_lock.locks_dir(self.root).glob("q-*.json")):
             if path.stem[2:].isdigit() and agent_lock.status(self.root, path.stem) == "dead":
                 item = question_delay.read_item(self.run_gh, self.project, int(path.stem[2:]))
@@ -590,13 +581,10 @@ class Dispatcher:
                 agent_lock.release(self.root, path.stem)
 
     def ask(self, now: datetime, delay: timedelta, delay_text: str) -> None:
-        """Start the runner of the oldest due question that an agent asked; at most one per tick, and no place is taken.
+        """Start the runner of the oldest due question an agent asked, at most one, and no place is taken.
 
-        The list of `needs-info` gives the candidates (open tickets, not `needs-your-attention`) and nothing else is read
-        when there is none: the events and comments are read for them alone (spec section 15). Due is
-        `question_delay.questions` past the delay (what `question_delay.py due` lists), then the tickets with a G5 comment
-        of `agent-login` after the last default decision or reminder. A ticket whose lock `q-<n>` is held is left, and the
-        next one is tried.
+        The `needs-info` list gives the candidates, and the events and comments are read for them alone (spec section 15).
+        A ticket whose lock `q-<n>` is held is left, and the next one is tried.
         """
         listed = question_delay.gh_list(self.run_gh, self.project, f"{ISSUES}?state=open&labels={NEEDS_INFO}&per_page=100")
         candidates = {item["number"] for item in listed if isinstance(item.get("number"), int) and question_delay.waits(item)}
@@ -614,10 +602,8 @@ class Dispatcher:
                 return
 
     def start_question(self, number: int, decider: str) -> bool:
-        """Claim the lock `q-<n>` with the tick's pid, launch the runner, attach its pid; False when the lock is held.
-
-        A failure undoes what was done (the runner stopped, the lock released) and raises `Failure`, as for an agent.
-        """
+        """Claim `q-<n>` with the tick's pid, launch the runner, attach its pid; False when the lock is held.
+        A failure stops the runner, releases the lock and raises `Failure`, as for an agent."""
         key, name = f"q-{number}", f"forge-dispatch-q-{number}"
         try:
             env = self.environment(key)
@@ -643,11 +629,8 @@ class Dispatcher:
         return True
 
     def questions(self, now: datetime) -> int:
-        """The decider part of the tick (F-0003 A58, A62): settle the dead deciders, then start one runner; the exit code.
-
-        `question-default-delay` and `run-limits` (as `origin/main` holds them) are the two keys it needs: one absent says
-        "sans objet" and decides nothing, and writes nothing on GitHub; one that cannot be read is code 2.
-        """
+        """Settle the dead deciders, then start one runner (A58, A62); the exit code. A key of `origin/main` absent
+        (`question-default-delay`, `run-limits`) is "sans objet" and writes nothing; one unreadable is code 2."""
         try:
             loaded = question_delay.delay_of(self.config.get(question_delay.KEY))
             memory, timeout = bounded_run.key_limits(self.config)
