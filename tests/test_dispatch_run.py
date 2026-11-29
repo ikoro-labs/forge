@@ -246,7 +246,9 @@ class TheLock(RunCase):
             self.tick(where, Gh([ticket(12)]))
             self.assertEqual([(line["code"], line.get("result")) for line in self.ends()], [(0, "success")])
             self.assertTrue(until(lambda: self.state(where) == "dead"), self.state(where))
-            self.assertTrue(process_alive(int(left.read_text(encoding="utf-8"))), "the child still runs: the end did not wait for it")
+            child = int(left.read_text(encoding="utf-8"))
+            self.assertTrue(process_alive(child), "the child still runs: the end did not wait for it")
+            terminate(child)  # it sits in the worktree: gone before the temporary repository is
 
     def test_455_a4_undoing_a_claim_stops_the_run(self) -> None:
         """F-0003, #455 A4: the pid cannot be written on the lock: the claim is undone and the command itself is stopped."""
