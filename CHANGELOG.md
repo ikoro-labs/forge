@@ -20,12 +20,12 @@ version : la montée de version est celle de la session de publication.
   seule. Il lit les clés `dispatch-tick`, `dispatch-command`, `agent-slots` et `agent-autonomy` sur `origin/main`,
   `.claude/PAUSED`, les tickets prêts dans l'ordre de `factory_slo.py queue` et les places libres (`agent-slots`
   moins les verrous d'un processus vivant, `agent_lock.occupied`), puis écrit la sélection et une ligne de trace
-  (`dispatch_trace.py`, liste blanche de champs, échec silencieux). **Il ne lance, ne revendique et n'écrit
-  rien** : le lancement, la revendication, le nouvel essai et les questions échues viennent aux parties
+  (`dispatch_trace.py`, liste blanche de champs, échec silencieux). **À cette partie, il ne lance, ne revendique et n'écrit
+  rien** (la partie b2 le fait) : le lancement, la revendication, le nouvel essai et les questions échues viennent aux parties
   suivantes. Codes : 0 (passe faite, ou « sans objet »), 1 (`gh` en échec), 2 (clé illisible). Une clé absente
   est « sans objet (clé `<nom>` absente) » et le projet garde sa session longue.
 - Scripts : la clé libre `dispatch-tick` entre dans le gabarit `usine.md`, et sa phrase « aucun script ne les
-  lit » est corrigée : seule `dispatch-relaunch-cap` reste non lue.
+  lit » est corrigée : seule `dispatch-relaunch-cap` reste non lue (la partie b2 la lit).
 - Tests : `tests/test_dispatch_tick.py`, `tests/test_dispatch_trace.py` et `tests/test_agent_lock_slots.py` ;
   le tick a été essayé avec un `gh` simulé, puis comme processus avec un faux `gh`, sous Linux. Le champ
   `issue_dependencies_summary` d'une liste de l'API REST n'a pas été relevé sur un vrai dépôt.
@@ -34,9 +34,21 @@ version : la montée de version est celle de la session de publication.
   verrou d'un processus mort par un verrou de reprise, et n'enlève le fichier que s'il est encore, octet pour octet,
   le verrou mort lu, si bien que deux ticks qui l'ont lu ne s'écartent pas l'un l'autre. `attach` écrit le pid de
   l'agent lancé sur le verrou par un fichier temporaire et `os.replace`, et `status` dit `absent`, `alive`, `dead`
-  ou `unreadable`. Aucun script ne les appelle encore : le tick lance et revendique à la partie b2.
+  ou `unreadable`. Le tick les appelle depuis la partie b2 (entrée suivante).
 - Tests : `tests/test_agent_lock_claim.py`. Un test lance quatre processus qui partent ensemble sur un même verrou
   mort : un seul gagne. Essayé sous Linux ; pas essayé sous Windows.
+- Scripts : `dispatch.py tick` (F-0003, ticket 8, partie b2) revendique et lance : le verrou local, l'assigné
+  (`agent-login`, sinon le compte du jeton) puis l'étiquette `agent-claimed`, puis `dispatch-command` sans attendre
+  l'agent, son pid écrit sur le verrou (`attach`) et une ligne de trace `claim`. Une prise qui échoue défait les
+  précédentes en ordre inverse et arrête le tick en code 1 ; un défaire qui échoue par `gh` nomme ce qui reste. Un
+  agent mort est relancé après un commentaire `<!-- forge-dispatch relaunch <n> -->` ; la clé protégée
+  `dispatch-relaunch-cap` est lue pour la première fois, et au plafond (ou sans la clé) le ticket reçoit
+  `needs-your-attention`, comme quand sa PR ouverte le porte. La page `docs/usine-autonome.md` ne dit plus « aucun
+  répartiteur n'existe encore », et le gabarit `usine.md` ne dit plus qu'aucun script ne lit la clé.
+- Tests : `tests/test_dispatch_claim.py`, avec un `gh` simulé qui garde les tickets, un lancement simulé, puis le
+  tick comme processus avec un faux `gh` et un faux agent, sous Linux. Pas essayé : un vrai agent, un vrai `gh`
+  (`-X POST` et `-X DELETE` avec `-f`, l'assignation d'un compte `[bot]`) et Windows.
+- Resté dehors : l'arbre de travail de l'agent (ticket 9), les zones (ticket 10) et les questions échues (partie c).
 - Skills : `forge:feature-design` lit le seuil de coupe dans `ticket-size-max`, écrit sur chaque ticket publié
   et sur chaque partie la ligne `Taille estimée : <n> lignes lisibles`, et coupe en parties du même ticket
   (`Refs #n`), jamais en tickets nouveaux. Sans la clé, la taille est estimée et écrite, et la coupe est « sans

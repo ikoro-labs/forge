@@ -114,11 +114,13 @@ Le répartiteur, qui lance un agent sur un ticket prêt sans qu'un humain ouvre 
 bornent, protégées (elles disent ce que l'usine lance sans l'humain, et combien : une clé que l'agent écrirait
 lui-même lui laisserait choisir sa commande). `dispatch-command` : une ligne, le gabarit de la commande qui lance
 un agent, avec les champs `{feature}`, `{ticket}` et `{name}`. `dispatch-relaunch-cap` : le nombre de relances
-d'un même ticket, un entier, sur une ligne. `agent-slots` : le nombre d'agents lancés en même temps, un entier
-supérieur à 0, sur une ligne. `dispatch.py tick` lit `dispatch-command` (une ligne, non vide) et `agent-slots`
-(une ligne, un entier supérieur à 0), tels que `origin/main` les tient ; aucun script ne lit encore
-`dispatch-relaunch-cap`, déclarée protégée avant d'être lue. Chacune absente rend « sans objet (clé `<nom>`
-absente) », sans valeur par défaut ; une ligne répétée, vide ou illisible fait sortir le tick en code 2.
+d'un même ticket, un entier (0 compris), sur une ligne. `agent-slots` : le nombre d'agents lancés en même temps,
+un entier supérieur à 0, sur une ligne. `dispatch.py tick` lit `dispatch-command` (une ligne, non vide) et
+`agent-slots` (une ligne, un entier supérieur à 0), tels que `origin/main` les tient, et lance `dispatch-command`
+pour chaque ticket qu'il revendique ou relance. Il lit aussi `dispatch-relaunch-cap`, qui borne les relances d'un
+ticket : au plafond, le ticket reçoit `needs-your-attention`. Une clé absente rend « sans objet (clé `<nom>`
+absente) », sans valeur par défaut : sans `dispatch-relaunch-cap`, un agent mort n'est pas relancé et son ticket
+reçoit `needs-your-attention`. Une ligne répétée, vide ou illisible fait sortir le tick en code 2.
 
 - `dispatch-command` : `<gabarit de la commande de lancement, avec {feature}, {ticket} et {name}>`
 - `dispatch-relaunch-cap` : `<nombre de relances par ticket, un entier>`

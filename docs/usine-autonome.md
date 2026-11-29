@@ -19,7 +19,8 @@ gabarit `plugins/forge/templates/usine.md` donne la forme de chacune.
 | `zones` | `docs/agents/usine.md` | les zones du projet, une par ligne, dont `forge:feature-design` et `forge:feature-build` tirent les étiquettes `zone:<zone>` d'un ticket et d'une PR |
 | `zone-command` | `docs/agents/usine.md` | la commande, avec `{path}`, qui range un fichier changé d'une PR dans une zone, que `forge:feature-build` lance par `zone_labels.py pr` |
 | `dispatch-tick` | `docs/agents/usine.md` | le délai entre deux passes du répartiteur (`<n> min`, `h` ou `j`), que la minuterie du poste lit ; `dispatch.py tick` lit qu'il est là |
-| `dispatch-command` | `docs/agents/usine-gardes.md` | la commande qui lance un agent ; `dispatch.py tick` lit qu'elle est déclarée et ne la lance pas encore |
+| `dispatch-command` | `docs/agents/usine-gardes.md` | la commande qui lance un agent, avec `{feature}`, `{ticket}` et `{name}` ; `dispatch.py tick` la lance pour chaque ticket qu'il revendique ou relance |
+| `dispatch-relaunch-cap` | `docs/agents/usine-gardes.md` | le nombre de relances d'un même ticket, un entier (0 compris), que `dispatch.py tick` compte par les commentaires de relance du ticket |
 | `agent-slots` | `docs/agents/usine-gardes.md` | le nombre de places, un entier au-dessus de 0, que `dispatch.py tick` retranche des verrous tenus |
 
 ## L'identité GitHub des agents
@@ -83,7 +84,7 @@ journal.
 ### L'environnement d'un agent
 
 `agent_identity.agent_env(config, base, env_path=..., project=...)` est ce que le répartiteur du ticket 8
-appelle avant de lancer un agent (aucun répartiteur n'existe encore). Elle rend l'environnement de l'agent,
+appelle avant de lancer un agent (`dispatch.py tick`, avant chaque revendication). Elle rend l'environnement de l'agent,
 sans changer `base` :
 
 - `GH_TOKEN` est le jeton que la commande vient d'imprimer ; `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`,
@@ -403,8 +404,8 @@ aussi par `O_EXCL`), et n'enlève le fichier que s'il est encore, octet pour oct
 pendant une reprise laisse son verrou de reprise ; le suivant voit son propriétaire mort et passe au numéro
 suivant (8 au plus). `agent_lock.attach` écrit ensuite le pid, l'heure de départ et le nom de l'agent lancé sur
 le verrou, par un fichier temporaire et `os.replace`, et ne recrée jamais un verrou absent ; `agent_lock.status`
-dit `absent`, `alive`, `dead` ou `unreadable`. Aucun script n'appelle encore ces trois fonctions : le tick ne
-revendique ni ne lance rien, c'est la partie b2. Essayé : sous Linux, des tests en processus (quatre coureurs
+dit `absent`, `alive`, `dead` ou `unreadable`. Le tick les appelle depuis la partie b2 (section suivante).
+Essayé : sous Linux, des tests en processus (quatre coureurs
 qui partent ensemble, un seul gagne) et avec un second tick injecté entre la lecture et la reprise. Pas essayé :
 Windows, que la CI ne lance pas.
 
@@ -546,10 +547,9 @@ une ligne qui nomme une autre chaîne). Aucun vrai dépôt n'a été lu, et Wind
 
 ## Le tick du répartiteur, côté lecture (ticket 8, partie a)
 
-`dispatch.py tick <projet>` lit ce qu'une passe du répartiteur prendrait, et l'écrit. **Il ne lance aucun agent,
-ne revendique aucun ticket et n'écrit rien sur GitHub** : ses appels à `gh` sont des lectures, et sa sortie dit
-`agents lancés : 0`. Le lancement, la revendication, le nouvel essai et le plafond sont les parties suivantes du
-ticket.
+`dispatch.py tick <projet>` lit ce qu'une passe du répartiteur prendrait. Cette partie lisait seulement : elle ne
+lançait aucun agent et ne revendiquait aucun ticket. La partie b (section suivante) lui fait revendiquer et lancer ;
+ce qui suit décrit ce que le tick lit et où il s'arrête avant d'agir, et reste vrai.
 
 Ce que le tick lit, dans cet ordre, et où il s'arrête :
 
@@ -571,8 +571,8 @@ Ce que le tick lit, dans cet ordre, et où il s'arrête :
    ou réutilisé libère sa place, un verrou illisible en tient une, le verrou d'une question (`q-<n>`) n'en prend
    aucune.
 
-La sortie est `TICK: tickets prêts : N, places libres : M, agents lancés : 0`, puis `SELECTION: #a, #b` (les
-premiers tickets de l'ordre, au plus `M`) ou `SELECTION: aucune`.
+La sortie est `TICK: tickets prêts : N, places libres : M, agents lancés : K`, puis `SELECTION: #a, #b` (les
+tickets lancés, dans l'ordre, au plus `M`) ou `SELECTION: aucune`.
 
 Codes de sortie : 0 (la passe est faite, ou « sans objet », autonomie fermée, usine en pause), 1 (un appel à `gh`
 a échoué, ou répondu autre chose que du JSON : rien n'est sélectionné), 2 (une clé illisible, ou le fichier des
@@ -585,10 +585,48 @@ y entrent, sans texte libre : le texte de `.claude/PAUSED` et la commande n'y vo
 silence, une trace perdue ne fait pas échouer la passe. Une clé illisible (code 2) n'écrit pas de ligne : la
 liste des raisons n'a pas de valeur pour elle.
 
-**Ce qui n'est pas dans cette partie.** La revendication et le lancement (partie 8b), les questions échues
+**Ce qui n'est pas dans cette partie.** La revendication et le lancement (partie 8b, section suivante), les questions échues
 (partie 8c) et les zones (ticket 10).
 
 **Ce qui a été essayé.** Le tick avec un `gh` simulé injecté, puis comme processus avec un faux `gh` en tête du
 `PATH`, sous Linux, sur un vrai dépôt temporaire dont `origin/main` est posé à la main. Le champ
 `issue_dependencies_summary` d'une liste de tickets de l'API REST n'a pas été relevé sur un vrai dépôt : le tick
 suppose qu'il y est, et un ticket qui ne le porte pas n'est jamais prêt. Windows n'est pas lancé par la CI.
+
+## La revendication, le lancement et la relance (ticket 8, partie b2)
+
+Le tick revendique ce qu'il a sélectionné et lance un agent par ticket, sans l'attendre. Les clés sont lues comme à
+la partie a ; `dispatch-relaunch-cap` s'y ajoute (un entier, `0` compris, absent permis ; répétée ou illisible, le
+tick sort en code 2).
+
+**Trois prises, dans cet ordre.** Le verrou local (`agent_lock.claim`), l'assigné (`agent-login`, sinon le compte du
+jeton du tick), l'étiquette `agent-claimed`. Un verrou vivant ou illisible est un ticket sur lequel un autre tick
+est : il est laissé, et le tick prend le suivant.
+
+**Le lancement.** `dispatch-command`, avec `{feature}` (la ligne `Feature: F-NNNN` du ticket), `{ticket}` et `{name}`
+(`forge-dispatch-<n>`), est lancée dans la copie principale du dépôt, détachée du tick. Avec `agent-login` ou
+`agent-token-command`, l'agent reçoit l'environnement de l'App, bâti avant la revendication : une identité qui ne se
+bâtit pas ne revendique rien (code 2). Le pid de l'agent est écrit sur le verrou (`agent_lock.attach`), puis la trace
+`claim` dit le ticket et l'essai. L'arbre de travail de l'agent vient du ticket 9 : le champ `worktree` reste vide.
+
+**Défaire.** Une prise qui échoue défait les précédentes en ordre inverse (étiquette, assigné, verrou), arrête le
+tick en code 1 et arrête l'agent déjà parti. Un assigné que GitHub ignore en silence compte pour un échec. Le
+défaire ne retire que ce que le tick a posé. **Un défaire qui échoue par `gh`** continue les autres étapes, libère
+le verrou, nomme sur la sortie d'erreur ce qui reste à retirer à la main, et sort en code 1.
+
+**La relance.** Un ticket `agent-claimed` dont le verrou est mort, ou absent alors que l'assigné est le compte de
+l'agent, reçoit un commentaire `<!-- forge-dispatch relaunch <n> -->` puis un nouvel agent ; le tick compte ces
+marqueurs et ne garde aucun état. Le commentaire reste si le lancement échoue, et compte pour le plafond. Ne sont pas
+relancés : un verrou vivant ou illisible, un ticket que l'humain tient, un ticket ou une PR ouverte porteurs de
+`needs-your-attention`, un ticket qu'une PR fusionnée ferme. Les relances passent avant les nouvelles revendications.
+
+**Le plafond.** Au nombre de relances de `dispatch-relaunch-cap`, le ticket perd `agent-claimed` et l'assigné et gagne
+`needs-your-attention` et un commentaire ; la trace dit `cap`, même sans place libre. Sans la clé, la sortie dit
+« sans objet (clé `dispatch-relaunch-cap` absente) » et le ticket gagne seulement `needs-your-attention`. La trace
+(`claim`, `relaunch`, `cap`) porte le ticket et l'essai (1 à la revendication, `n + 1` à la relance `n`), sans jeton
+ni texte de commentaire.
+
+**Essayé, pas essayé.** Essayé sous Linux : un `gh` simulé qui garde les tickets, un lancement simulé, puis le tick
+comme processus avec un faux `gh` et un faux agent. Pas essayé : un vrai agent, un vrai `gh` (les appels `-X POST` et
+`-X DELETE` avec `-f`, l'assignation d'un compte `[bot]`) et Windows. Si le tick est tué entre le lancement et
+`attach`, le suivant lance un second agent : la fenêtre n'est pas fermée.
