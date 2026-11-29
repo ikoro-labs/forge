@@ -25,6 +25,7 @@ from test_usine_guard_file import (
     USINE,
     entry,
     environment,
+    git,
     lose_the_guard_file,
     project,
 )
@@ -188,6 +189,18 @@ class TheKey(AgentClock):
             agent.play(0)
             self.assertAlert(agent.play(20), ALERT)
             self.assertEqual(agent.play(45).code, 2)
+
+    def test_f0003_a5_a_local_ref_named_origin_main_cannot_lift_the_clock(self) -> None:
+        """F-0003 A5: a branch or a tag `origin/main` on a commit without the key: the remote ref still counts."""
+        for command in ("branch", "tag"):
+            with self.subTest(command=command), clock() as agent:
+                home = agent.where.parent / "home"
+                git(agent.where, home, "rm", "-q", "--cached", GUARD_PATH.as_posix())
+                git(agent.where, home, "commit", "-q", "-m", "a commit without the key")
+                git(agent.where, home, command, "origin/main")
+                agent.play(0)
+                self.assertAlert(agent.play(20), ALERT)
+                self.assertEqual(agent.play(45).code, 2)
 
 
 class FailsClosed(AgentClock):

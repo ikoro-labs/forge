@@ -27,6 +27,7 @@ from refusal_journal import record
 from usine import (
     CONFIG_PATH,
     GUARD_PATH,
+    MAIN_REF,
     ConfigUnreadable,
     load_at,
     parse,
@@ -80,7 +81,7 @@ def limits(root: Path) -> tuple[int, int] | None:
     name it, and the step does not apply to a project that never named it.
     """
     try:
-        lines = load_at(root, "origin/main").config.get(KEY, [])
+        lines = load_at(root, MAIN_REF).config.get(KEY, [])
     except ConfigUnreadable as error:
         if not any(_may_name_the_key(root / name) for name in (GUARD_PATH, CONFIG_PATH)):
             return None
