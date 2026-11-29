@@ -21,8 +21,8 @@ A comment with the marker `<!-- forge-dispatch relaunch <n> -->` is posted befor
 comments, it keeps no state. At `dispatch-relaunch-cap` the ticket loses `agent-claimed` and its assignee and gains
 `needs-your-attention`; without the key it gains the label alone, and nothing is relaunched.
 
-Then the tick asks the oldest due question an agent left (part 8c, A58, A60 to A62), one per tick, under the lock `q-<n>`
-(no place): a detached `dispatch.py question` runs the decider under `run-limits`, then applies its verdict.
+Then the tick has the oldest due question of an agent decided (part 8c, A58, A60 to A62), one per tick, under the lock
+`q-<n>` and no place: a detached `dispatch.py question` runs the decider under `run-limits`, then applies its verdict.
 
 The keys. `dispatch-tick` (a delay, in the units of `question-default-delay`; the host's timer reads its
 value, the tick reads that it is there), `dispatch-command` and `agent-slots` (an integer above zero). A key
@@ -250,11 +250,9 @@ class G5(NamedTuple):
 def g5_of(comments: list[dict], login: str) -> list[G5]:
     """The G5 comments `login` wrote after the last default decision or reminder, the oldest first.
 
-    One is a question to decide; several are questions `route` could not tell apart (a feature posts one comment per
-    question), and the caller decides none of them.
-
-    Only `login` counts, with or without the `[bot]` suffix and whatever the case: the repository is public, and a
-    question another account wrote is not an agent's. A `Décideur :` line absent or of another value is `staff-engineer`.
+    One is a question to decide; several are questions `route` cannot tell apart (the agent posts one comment per
+    question), so none is decided. Only `login` counts, `[bot]` and case aside: the repository is public. A `Décideur :`
+    line absent or of another value is `staff-engineer`.
     """
     wanted = login.lower().removesuffix("[bot]")
     marks = [when for found in comments if question_delay.MARK.match(str(found.get("body") or "")) and (when := question_delay.instant(found.get("created_at")))]
@@ -310,8 +308,7 @@ def verdict_of(code: int, printed: str) -> tuple[str | None, str]:
 
 
 def holds(root: Path, key: str, sleep: Callable[[float], None]) -> bool:
-    """True once the lock `key` names this process: the tick writes the runner's pid right after the launch, and a
-    runner that was faster waits for it. A lock that never names it is another's, and stays."""
+    """True once the lock `key` names this process (the tick writes the runner's pid after the launch); else it is another's."""
     for _ in range(OWN_POLLS):
         if agent_lock.own(root, key, {os.getpid()})[0]:
             return True
@@ -322,8 +319,8 @@ def holds(root: Path, key: str, sleep: Callable[[float], None]) -> bool:
 def decide(root: Path, number: int, decider: str, run: Runner, execute: Executor) -> tuple[int, bool]:
     """Ask `decider` the question of ticket `number`, then apply its verdict: the exit code, and whether to keep the lock.
 
-    The lock stays only when the decider was started and neither a decision nor a reminder got through: the runner ends,
-    the lock turns dead, and the next tick settles it with a reminder instead of paying a second decider.
+    The lock stays when the decider ran and neither a decision nor a reminder got through: the next tick settles the
+    dead lock with a reminder instead of paying a second decider.
     """
     try:
         config = usine.read_config_at(root, usine.MAIN_REF)
@@ -346,11 +343,8 @@ def decide(root: Path, number: int, decider: str, run: Runner, execute: Executor
     if len(asked) != 1 or not waiting:
         print(f"QUESTION: #{number} laissé : pas une seule question d'un agent à décider, ou le ticket n'attend plus")
         return DONE, False
-    argv = [
-        sys.executable, str(BOUNDED), "--memory-mb", str(memory), "--timeout", str(timeout), "--",
-        "claude", "-p", "--agent", f"forge:{decider}", "-n", f"forge-dispatch-q-{number}", "--output-format", "json",
-        prompt_of(number, asked[0], delay_text),
-    ]  # fmt: skip
+    bound = [sys.executable, str(BOUNDED), "--memory-mb", str(memory), "--timeout", str(timeout), "--"]
+    argv = [*bound, "claude", "-p", "--agent", f"forge:{decider}", "-n", f"forge-dispatch-q-{number}", "--output-format", "json", prompt_of(number, asked[0], delay_text)]
     try:
         try:
             code, printed = execute(argv, root, {**os.environ, "CLAUDE_PROJECT_DIR": str(root)})
@@ -570,8 +564,7 @@ class Dispatcher:
         return None
 
     def settle(self, delay_text: str) -> None:
-        """A dead `q-<n>` lock: the decider did not finish. A ticket that still waits gets a reminder (never a second
-        decider), then the lock goes; a live or unreadable lock is left."""
+        """A dead `q-<n>` lock: a ticket that still waits gets a reminder (never a second decider), then the lock goes."""
         for path in sorted(agent_lock.locks_dir(self.root).glob("q-*.json")):
             if path.stem[2:].isdigit() and agent_lock.status(self.root, path.stem) == "dead":
                 item = question_delay.read_item(self.run_gh, self.project, int(path.stem[2:]))
@@ -583,8 +576,7 @@ class Dispatcher:
     def ask(self, now: datetime, delay: timedelta, delay_text: str) -> None:
         """Start the runner of the oldest due question an agent asked, at most one, and no place is taken.
 
-        The `needs-info` list gives the candidates, and the events and comments are read for them alone (spec section 15).
-        A ticket whose lock `q-<n>` is held is left, and the next one is tried.
+        The `needs-info` list gives the candidates: only their events and comments are read (spec section 15).
         """
         listed = question_delay.gh_list(self.run_gh, self.project, f"{ISSUES}?state=open&labels={NEEDS_INFO}&per_page=100")
         candidates = {item["number"] for item in listed if isinstance(item.get("number"), int) and question_delay.waits(item)}
@@ -602,8 +594,7 @@ class Dispatcher:
                 return
 
     def start_question(self, number: int, decider: str) -> bool:
-        """Claim `q-<n>` with the tick's pid, launch the runner, attach its pid; False when the lock is held.
-        A failure stops the runner, releases the lock and raises `Failure`, as for an agent."""
+        """Claim `q-<n>`, launch the runner, attach its pid; False when the lock is held, `Failure` (undone) on an error."""
         key, name = f"q-{number}", f"forge-dispatch-q-{number}"
         try:
             env = self.environment(key)
@@ -629,8 +620,7 @@ class Dispatcher:
         return True
 
     def questions(self, now: datetime) -> int:
-        """Settle the dead deciders, then start one runner (A58, A62); the exit code. A key of `origin/main` absent
-        (`question-default-delay`, `run-limits`) is "sans objet" and writes nothing; one unreadable is code 2."""
+        """Settle the dead deciders, then start one runner (A58, A62); the exit code. A key absent is "sans objet", unreadable 2."""
         try:
             loaded = question_delay.delay_of(self.config.get(question_delay.KEY))
             memory, timeout = bounded_run.key_limits(self.config)

@@ -332,8 +332,7 @@ def reminder(item: dict, why: str, delay_text: str, cell: str = "", decision: st
 def apply(plan: Plan, run: Runner, project: Path) -> None:
     """Post the comment, then add and remove the labels, in that order; RuntimeError when `gh` fails.
 
-    Once GitHub accepted every write, one `question` line goes to the trace of the dispatcher (F-0003 A61, G3):
-    the ticket, the cell, the first line of the recommendation and the action, never the comment.
+    Once every write is accepted, one `question` line goes to the trace (A61, G3), never the comment.
     """
     base = f"{ISSUES}/{plan.item}"
     run(["gh", "api", f"{base}/comments", "-f", f"body={plan.comment}"], project)
@@ -341,9 +340,7 @@ def apply(plan: Plan, run: Runner, project: Path) -> None:
         run(["gh", "api", f"{base}/labels", "-f", f"labels[]={label}"], project)
     for label in plan.remove_labels:
         run(["gh", "api", "-X", "DELETE", f"{base}/labels/{label}"], project)
-    dispatch_trace.write(
-        "question", project, item=plan.item, case=plan.case or None, recommendation=plan.recommendation or None, action=plan.action
-    )
+    dispatch_trace.write("question", project, item=plan.item, case=plan.case or None, recommendation=plan.recommendation or None, action=plan.action)
 
 
 def read_item(run: Runner, project: Path, number: int) -> dict:
@@ -355,9 +352,9 @@ def read_item(run: Runner, project: Path, number: int) -> dict:
 
 
 def route_verdict(text: str, item: dict, agent: str, delay_text: str, run: Runner, project: Path, apply_it: bool) -> Plan:
-    """The plan a verdict gives for `item`, applied when `apply_it`; `OutputError` when the text holds no readable block.
+    """The plan a verdict gives for `item`, applied when `apply_it`; `OutputError` when no block can be read.
 
-    The delay text is the caller's: `route` reads it in the working tree, the runner of the dispatcher in `origin/main`.
+    The delay text is the caller's: `route` reads it in the working tree, the dispatcher's runner on `origin/main`.
     """
     plan = plan_for(parse_output.parse_decider(text), item, agent, delay_text)
     if apply_it:
