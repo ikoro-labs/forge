@@ -63,7 +63,10 @@ Applique `${CLAUDE_PLUGIN_ROOT}/templates/features/protocole.md`, document `desi
      nouveau : une partie est une PR du ticket, pas un ticket. Les tickets pas commencés (sans PR
      ouverte ni fusionnée) sont redécoupés à cette règle ; ceux en cours gardent les règles avec
      lesquelles ils ont commencé. Sans la clé `ticket-pr-cap`, l'étape est « sans objet (clé
-     `ticket-pr-cap` absente) » : aucun plafond n'est deviné pour décider de la coupe.
+     `ticket-pr-cap` absente) » : aucun plafond n'est deviné pour décider de la coupe. Sans la clé
+     `ticket-size-max`, la taille reste estimée et écrite, et la coupe est « sans objet (clé
+     `ticket-size-max` absente) » : aucun seuil n'est deviné ni écrit ici, et un ticket n'est pas coupé
+     pour sa taille.
    - **Le prérefactoring d'abord.** Quand le changement demandé serait difficile dans le code tel
      qu'il est, rends-le facile d'abord (le prérefactoring), puis fais le changement facile. Le
      prérefactoring a son propre ticket, qui bloque ceux qui en dépendent, et ne change aucun

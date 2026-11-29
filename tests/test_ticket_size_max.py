@@ -26,6 +26,8 @@ from usine import parse
 KEY = "ticket-size-max"
 SKILL = support.PLUGIN / "skills" / "feature-design" / "SKILL.md"
 TEMPLATE = support.PLUGIN / "templates" / "usine.md"
+PAGE = support.REPO_ROOT / "docs" / "usine-autonome.md"
+CHANGELOG = support.REPO_ROOT / "CHANGELOG.md"
 
 
 def flat(text: str) -> str:
@@ -75,3 +77,36 @@ class TheTemplateDocumentsTheKey(unittest.TestCase):
         for phrase in (f"`{KEY}`", f"sans objet (clé `{KEY}` absente)", "aucune valeur"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, paragraph)
+
+
+class WithoutTheKeyTheCutIsWithoutObject(unittest.TestCase):
+    def test_a74_the_size_is_still_estimated_and_written_and_the_cut_is_without_object(self) -> None:
+        """F-0003 A74: key absent, the size is estimated and written; the cut is « sans objet (clé `ticket-size-max` absente) »."""
+        rule = size_rule()
+        for phrase in (f"sans objet (clé `{KEY}` absente)", "estimée et écrite", "aucun seuil"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, rule)
+
+    def test_a74_no_threshold_is_written_in_the_skill(self) -> None:
+        """F-0003 A74: no figure of lines stands in the skill: the only value is the key's, in the project."""
+        text = SKILL.read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"\d[\d \u00a0\u202f.]*\s*lignes", text), [])
+
+    def test_a74_the_page_words_the_key_its_absence_and_the_loss(self) -> None:
+        """F-0003 A74: `docs/usine-autonome.md` lists the key and says a project without it loses the cut at 1 000 lines."""
+        page = flat(PAGE.read_text(encoding="utf-8"))
+        row = [line for line in PAGE.read_text(encoding="utf-8").splitlines() if line.startswith(f"| `{KEY}` |")]
+        self.assertEqual(len(row), 1)
+        section = page.split("## La taille d'un ticket", 1)[1].split(" ## ", 1)[0]
+        for phrase in (f"sans objet (clé `{KEY}` absente)", "perd la coupe à 1 000 lignes", "`Taille estimée : <n> lignes lisibles`"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, section)
+
+    def test_a74_the_changelog_entry_of_the_version_says_the_project_loses_the_cut_at_1000_lines(self) -> None:
+        """F-0003 A74: the entry that brings the key says a project without it loses the cut at 1 000 lines."""
+        entries = re.split(r"^(?=## \[)", CHANGELOG.read_text(encoding="utf-8"), flags=re.MULTILINE)
+        brought = [flat(entry) for entry in entries if f"`{KEY}`" in entry and entry.startswith("## [")]
+        self.assertTrue(brought, f"no entry of the CHANGELOG names the key `{KEY}`")
+        for phrase in ("perd la coupe à 1 000 lignes", f"sans objet (clé `{KEY}` absente)"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, brought[0])
