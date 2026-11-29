@@ -232,10 +232,31 @@ Le script lit les clés `recurring-finding` (`<seuil> | <jours>`) et `slo-issue`
 Une PR dont le diff touche un chemin de la clé `protected-path` (un registre, une chaîne de
 certification, une référence de contre-validation, un fichier de signatures...) ne se fusionne pas
 sur ACCEPT : pose `needs-your-attention`, écris le chemin touché dans `Attention`, arrête-toi. Un
-humain fusionne. Sans la clé, la règle est sans objet : dis-le dans `REX`. Cette consigne reste : le
+humain fusionne, sauf clic vérifié (ci-dessous). Sans la clé, la règle est sans objet : dis-le dans `REX`. Cette consigne reste : le
 garde `guard_git` est le filet (il refuse `gh pr merge` à tout agent quand un fichier du diff commence
 par un de ces chemins, et la clé déclarée, quand la liste des fichiers est illisible), la consigne
 évite le refus.
+
+**Le clic vérifié (clé `merge-grant`).** Sur un ACCEPT dont le chemin protégé est le seul arrêt
+(`agent-autonomy` à `on`, aucune action `human-merge` active, aucune entrée `never-weaken` qui
+s'applique ou dont la sonde n'a pas tourné), après le verdict posté (étape 5) et l'étiquette posée,
+lance, seul dans sa commande :
+
+```
+uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/scripts/merge_grant.py" <projet> <n>
+```
+
+Ne pose jamais le statut toi-même et ne lance pas la commande de la clé à sa place. Recopie la ligne
+qu'il rend dans `Attention`, puis :
+
+- `GRANTED` : le script a posé le statut et fusionné la tête cliquée. Pose `agent-merged`, écris
+  `fusionnée par l'agent : oui, sur clic vérifié` dans `Verdict`. La branche de tête reste sur
+  `origin`, et `needs-your-attention` aussi : l'humain la retire.
+- `WAITING` : aucun clic pour cette tête. La PR reste ouverte, `fusionnée par l'agent : non` ; un
+  passage ultérieur relance la même commande. Un push change la tête : le clic est à refaire.
+- `NOT RUN` : rien n'est prouvé, ou la fusion a échoué après le statut ; la raison est sur la ligne.
+  `fusionnée par l'agent : non`, ne contourne pas la raison.
+- `sans objet` : la clé est absente, dis-le dans `REX` ; un humain fusionne.
 
 La clé `never-weaken` arrête la fusion de la même façon, pour un changement qui retire un droit (une
 ligne retirée, un nombre relevé, un rang abaissé). `forge:qc-gate` mesure chaque entrée sur le

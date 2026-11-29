@@ -13,6 +13,7 @@ from unittest import mock
 
 import grant_world
 import merge_grant
+import support
 from grant_world import APP_TOKEN, HEAD, NEW_HEAD, comment, verdict
 
 
@@ -195,6 +196,31 @@ class AVerifiedClick(unittest.TestCase):
                 for secret in (APP_TOKEN, grant_world.HUMAN_TOKEN, grant_world.OUTPUT_MARKER, "click.py"):
                     self.assertNotIn(secret, written)
                 self.assertEqual(traces(), [{"event": "merge-grant", "pr": 12, "sha": HEAD, "outcome": word}])
+
+
+class TheSkillAndThePage(unittest.TestCase):
+    def test_a17_forge_qc_runs_the_grant_only_when_the_protected_path_is_the_one_stop(self) -> None:
+        """F-0003 A17, A18 and A20: `forge:qc` calls the script after an ACCEPT, and says what each line asks."""
+        skill = (support.PLUGIN / "skills" / "qc" / "SKILL.md").read_text(encoding="utf-8")
+        section = " ".join(skill.split("## Chemins protégés", 1)[1].split("## Porte one-way", 1)[0].split())
+        for expected in (
+            '"${CLAUDE_PLUGIN_ROOT}/scripts/merge_grant.py" <projet> <n>',
+            "le chemin protégé est le seul arrêt",
+            "`GRANTED`", "`WAITING`", "`NOT RUN`", "`sans objet`",
+        ):
+            self.assertIn(expected, section)
+
+    def test_a23_the_page_gives_the_key_its_row_the_human_gestures_and_the_limits(self) -> None:
+        """F-0003 A23, A21 and A89: `docs/usine-autonome.md` words the key, its absence and what it does not cover."""
+        page = (support.REPO_ROOT / "docs" / "usine-autonome.md").read_text(encoding="utf-8")
+        self.assertIn("| `merge-grant` | `docs/agents/usine-gardes.md` |", page)
+        section = " ".join(page.split("## Le clic vérifié : la clé `merge-grant`", 1)[-1].split())
+        for expected in (
+            "sans objet (clé `merge-grant` absente)",
+            "`human-collections`", "`agent-token-command`", "`agent-login`", "`--match-head-commit",
+            "Les gestes de l'humain", "Ce qui n'est pas couvert", "Pas essayé",
+        ):
+            self.assertIn(expected, section)
 
 
 class WithoutAProvenClick(unittest.TestCase):
