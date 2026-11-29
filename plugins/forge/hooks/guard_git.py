@@ -1492,10 +1492,10 @@ def grant_keys(directory: Path | str) -> GrantKeys | str | None:
         return None
     parts = split_value(lines[0], 2)
     if len(lines) != 1 or parts is None or not all(mark in parts[1] for mark in GRANT_PLACEHOLDERS):
-        shown_lines = ", ".join(f"- `{GRANT_KEY}` : `{value}`" for value in lines)
+        # The line holds a command: a message names the key and never copies it.
         return (
             f"la clé `{GRANT_KEY}` tient une ligne `<contexte> | <commande>`, la commande portant"
-            f" `{{pr}}` et `{{sha}}` : {shown_lines}"
+            f" `{{pr}}` et `{{sha}}` : {len(lines)} ligne(s) déclarée(s), aucune forme admise à elle seule"
         )
 
     def one(key: str) -> str | None:
