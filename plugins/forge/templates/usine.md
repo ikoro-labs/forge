@@ -19,12 +19,13 @@ relatifs à la racine du dépôt.
 
 ## Clés protégées : `docs/agents/usine-gardes.md`
 
-Vingt-sept clés bornent les pouvoirs de l'agent : `agent-autonomy`, `agent-token-command`, `agent-login`, `protected-path`,
+Trente clés bornent les pouvoirs de l'agent : `agent-autonomy`, `agent-token-command`, `agent-login`, `protected-path`,
 `gh-api-allow`, `owner-gesture`, `never-weaken`, `infra-hosts`, `infra-verify`, `pr-cap-raiser`,
 `ticket-pr-cap`, `ticket-pr-cap-since`, `ticket-pr-cap-exempt`, `ticket-pr-cap-small`, `ticket-budget`, `run-limits`,
 `e2e-run-limits`, `run-budget`,
 `budget-action`, `slo`, `accepting-human`, `validation-owner`, `validation-reviewer`, `pin-bump`,
-`readonly-agent`, `readonly-command` et `human-collections`. Elles gardent ici leur forme et leur section d'exemple, mais
+`readonly-agent`, `readonly-command`, `human-collections`, `dispatch-command`, `dispatch-relaunch-cap` et
+`agent-slots`. Elles gardent ici leur forme et leur section d'exemple, mais
 un projet les écrit dans un second fichier, `docs/agents/usine-gardes.md`, protégé comme les gardes
 (clé `protected-path`, `CODEOWNERS`) : un agent qui modifie `usine.md` ne change donc aucune de ces
 bornes. Les autres clés, dites libres, restent dans `usine.md`.
@@ -108,6 +109,18 @@ ni qu'une commande ne le change pas pour la sienne. Sans l'une des deux clés, r
 
 - `agent-token-command` : `<commande qui imprime un jeton d'installation sur une ligne>`
 - `agent-login` : `<login de l'application, par exemple mon-app[bot]>`
+
+Le répartiteur, qui lance un agent sur un ticket prêt sans qu'un humain ouvre une session : trois clés le
+bornent, protégées (elles disent ce que l'usine lance sans l'humain, et combien : une clé que l'agent écrirait
+lui-même lui laisserait choisir sa commande). `dispatch-command` : une ligne, le gabarit de la commande qui lance
+un agent, avec les champs `{feature}`, `{ticket}` et `{name}`. `dispatch-relaunch-cap` : le nombre de relances
+d'un même ticket, un entier, sur une ligne. `agent-slots` : le nombre d'agents lancés en même temps, un entier
+supérieur à 0, sur une ligne. Aucun script ne les lit dans cette version : elles sont déclarées protégées avant
+d'être lues. Chacune absente rendra « sans objet (clé `<nom>` absente) », sans valeur par défaut.
+
+- `dispatch-command` : `<gabarit de la commande de lancement, avec {feature}, {ticket} et {name}>`
+- `dispatch-relaunch-cap` : `<nombre de relances par ticket, un entier>`
+- `agent-slots` : `<nombre d'agents en même temps, un entier supérieur à 0>`
 
 L'agent du projet qui tranche les questions de doctrine du métier (`DOMAIN`). Sans lui, elles vont à
 un humain.

@@ -133,12 +133,37 @@ class SensitiveKeysAreReadInTheGuardFile(unittest.TestCase):
         self.assertEqual(config["merge-method"], ["merge"])
 
     def test_b1_every_listed_sensitive_key_is_read_from_the_guard_file(self) -> None:
-        """#345 B1: the 27 keys (the 21 of the staff decision, `e2e-run-limits` of #359, `ticket-pr-cap-exempt` of #314, `ticket-pr-cap-small` of #381, `human-collections` of #400 and the two of the identity of the agents of #401), each read there, none from `usine.md`."""
+        """#345 B1: the 30 keys (the 21 of the staff decision, `e2e-run-limits` of #359, `ticket-pr-cap-exempt` of #314, `ticket-pr-cap-small` of #381, `human-collections` of #400, the two of the identity of the agents of #401 and the three of the dispatcher of #407), each read there, none from `usine.md`."""
         guard = "".join(entry(key, f"guard-{key}") for key in sorted(SENSITIVE_KEYS))
         with project({GUARD_PATH: guard, USINE: "# Usine\n"}) as where:
             config = load(where)
-        self.assertEqual(len(SENSITIVE_KEYS), 27)
+        self.assertEqual(len(SENSITIVE_KEYS), 30)
         self.assertEqual({key: config.get(key) for key in SENSITIVE_KEYS}, {key: [f"guard-{key}"] for key in SENSITIVE_KEYS})
+
+
+class TheDispatchKeysAreGuardKeys(unittest.TestCase):
+    """F-0003 G1 (ticket #407, first part): what the dispatcher launches without a human, and how many, is read on `origin/main`."""
+
+    KEYS = ("dispatch-command", "dispatch-relaunch-cap", "agent-slots")
+
+    def test_g1_the_three_dispatch_keys_are_read_in_the_guard_file(self) -> None:
+        """F-0003 G1: each of the three is the value `origin/main` holds in `usine-gardes.md`."""
+        guard = "".join(entry(key, f"guard-{key}") for key in self.KEYS)
+        with project({GUARD_PATH: guard, USINE: "# Usine\n"}) as where:
+            loaded = load_checked(where)
+        self.assertEqual(loaded.notices, [])
+        self.assertEqual({key: loaded.config.get(key) for key in self.KEYS}, {key: [f"guard-{key}"] for key in self.KEYS})
+
+    def test_g1_the_three_dispatch_keys_written_in_usine_md_are_dropped_and_reported(self) -> None:
+        """F-0003 G1: an agent that writes one in `usine.md` (an ordinary PR) changes nothing, and the loader says so."""
+        text = "".join(entry(key, "written-by-an-agent") for key in self.KEYS)
+        with project({GUARD_PATH: "# Gardes\n", USINE: "# Usine\n"}, in_tree={USINE: text}) as where:
+            loaded = load_checked(where)
+        self.assertEqual(loaded.config, {})
+        self.assertEqual(len(loaded.notices), len(self.KEYS))
+        for key in self.KEYS:
+            with self.subTest(key=key):
+                self.assertIn(f"`{key}` in docs/agents/usine.md is dropped", " ".join(loaded.notices))
 
 
 def lose_the_guard_file(where: Path, home: Path) -> None:
