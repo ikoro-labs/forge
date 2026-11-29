@@ -64,6 +64,24 @@ def held(project: Path) -> list[Lock]:
     return found
 
 
+def occupied(project: Path) -> int:
+    """The places the agents of `project` take (F-0003 A41, C07): one per ticket lock that is held.
+
+    A ticket lock is held when its process is alive, or when its file cannot be read: where `held`
+    leaves an unreadable lock out (it can only leave a session listed), a place counted wrong means a
+    launch too many, so the dispatcher counts it taken. The lock of a decider (`q-<n>.json`) takes no
+    place; a file named otherwise than by a ticket number is not a ticket lock.
+    """
+    count = 0
+    for path in locks_dir(project).glob("*.json"):
+        if not path.stem.isdigit():
+            continue
+        lock = read(path)
+        if lock is None or lock.alive:
+            count += 1
+    return count
+
+
 def lock_path(project: Path, ticket: str) -> Path:
     return locks_dir(project) / f"{ticket}.json"
 
