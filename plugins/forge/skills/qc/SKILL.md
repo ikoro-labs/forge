@@ -6,8 +6,30 @@ argument-hint: <numéro de PR>
 
 # Revue en deux temps, puis fusion
 
+**La CI d'abord, sans modèle.** Avant de prendre le tour, à chaque tête de la PR (la première, puis après
+chaque correction ou remise à jour de sa branche), lance en fond (`run_in_background: true`, avec un
+`timeout` d'outil de 3 700 000 ms, au-dessus des 3600 s que le script attend au plus) :
+
+```
+uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/scripts/ci_wait.py" <projet> <pr>
+```
+
+Sa fin te réveille : ne la surveille pas et n'attends les checks par aucun autre moyen. Le script lit
+`gh pr checks` toutes les 15 s. Selon sa sortie :
+
+- **Code 0** : chaque contexte de la clé `required-contexts` est là, aucun check en cours ni rouge : prends le tour.
+- **Code 0** avec « sans objet (clé `required-contexts` absente) » : rien n'a été lu, et ce code 0 n'est pas un vert,
+  ne l'écris nulle part comme tel. Prends le tour ; les checks restent à la mesure.
+- **Code 1** : un check rouge, une ligne `ROUGE:` par nom. Pas de tour, pas de verdict, aucun tour de revue consommé :
+  les checks nommés se corrigent, et eux seuls, puis l'attente reprend sur la nouvelle tête. Depuis
+  `/forge:feature-build`, la correction passe par `forge:coder` en mode correction, avec les noms des checks, pas par
+  toi. Poste à chaque rouge un commentaire de PR `CI-ROUGE: <sha de la tête> <noms>` et compte ceux de la PR : au
+  troisième rouge d'un même check, pose `needs-your-attention` et arrête-toi, sans correction.
+- **Code 2 ou 3** (appel faux ou `gh` illisible ; délai passé, les manquants imprimés), et toute autre fin, commande
+  arrêtée par l'hôte comprise : pose `needs-your-attention` avec la sortie, arrête-toi ; la PR sort de la file.
+
 Une seule relecture tourne à la fois par projet : deux revues en même temps se disputeraient la copie du
-dépôt et fausseraient le contrôle d'état ci-dessous. Avant toute autre chose, les relevés d'état compris,
+dépôt et fausseraient le contrôle d'état ci-dessous. La CI attendue, et avant toute autre chose, les relevés d'état compris,
 prends le tour (`<projet>` est le dépôt, `.` d'ordinaire), la commande lancée avec un délai d'outil de 600 000 ms :
 
 ```
@@ -54,7 +76,7 @@ habituel, et une PR de prose en rend souvent une.
 ## Étapes
 
 1. **Identifier la PR et le tour.** Si tu ne tiens plus le tour (libéré au passage précédent) : prends-le d'abord, par la
-   commande du début.
+   commande du début, une fois la CI de la tête attendue.
    `gh pr view <n> --json number,author,headRefName,headRefOid,baseRefName,labels,body,comments`.
    A PR has three rounds at most, counted by the verdicts posted on it: each one
    posted adds one, so after `ROUND: 1` this is round 2. A `ROUND: 3` already
@@ -166,8 +188,9 @@ habituel, et une PR de prose en rend souvent une.
    `gh pr update-branch`.
 
    Si la protection de la base refuse parce que la branche est en retard, `gh pr update-branch <n>`,
-   attends les checks, et reprends cette étape depuis le report des PR empilées. Checks rouges :
-   ce n'est pas un ACCEPT, reprends à l'étape 1.
+   libère le tour, attends la CI de la nouvelle tête comme au début (`ci_wait.py`, en fond), reprends le
+   tour, et reprends cette étape depuis le report des PR empilées. Checks rouges : ce n'est pas un ACCEPT,
+   suis le code 1 du début, puis reprends à l'étape 1.
 
 ## Autonomie
 

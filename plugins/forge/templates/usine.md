@@ -320,8 +320,13 @@ commande de `ci-replay`, comme avant ; elle n'a pas de valeur par défaut.
 - `ci-replay-light` : `<ruff check .>`
 - `ci-replay-light` : `<mypy>`
 
+Avec la clé `required-contexts`, la CI joue la suite complète et `forge:coder` ne la rejoue pas :
+il lance les tests qu'il ajoute ou modifie et ceux des fichiers qu'il touche, puis les commandes de
+`ci-replay-light` (clé absente : « sans objet (clé `ci-replay-light` absente) »). La mesure de `forge:qc-gate`
+et la sonde de rejeu de chaque commit ne changent pas.
+
 La borne de toute suite et de toute sonde qu'un agent lance, par `scripts/bounded_run.py` : le coder et
-le mesureur lancent chaque commande de `ci-replay`, `install` exceptée, par ce lanceur
+le mesureur lancent chaque commande de `ci-replay` qu'ils jouent, `install` exceptée, par ce lanceur
 (`bounded_run.py -- <commande>`). Deux clés, chacune avec son étape « sans objet » et aucune valeur par
 défaut.
 
@@ -706,7 +711,12 @@ une ligne `Lever:` ne demande ni `Peers:` ni `Searched:`, et aucune session n'es
 - `lever-peers` : `<nom de la session voisine>`
 
 Les noms des checks obligatoires de la branche protégée, un par ligne, comparés par
-`forge:qc-gate` aux check-runs de la PR et à la protection en place.
+`forge:qc-gate` aux check-runs de la PR et à la protection en place. `forge:qc` les attend aussi, sans modèle,
+avant de prendre le tour de relecture : `scripts/ci_wait.py <projet> <pr>` lit `gh pr checks` toutes les 15 s,
+3600 s au plus, et sort en 0 quand chacun est là sans check en cours ni rouge, en 1 au premier check rouge, en 2
+sur un appel faux ou un `gh` illisible, en 3 au délai. Avec la clé, `forge:coder` rend la main dès sa PR ouverte.
+Sans elle, le script sort en 0 en disant « sans objet (clé `required-contexts` absente) », ce qui n'est pas un
+vert.
 
 - `required-contexts` : `<tests>`
 - `required-contexts` : `<lint>`
