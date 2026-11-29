@@ -300,9 +300,10 @@ def outcome(printed: IO[bytes]) -> dict[str, object]:
 def watch(project: Path, number: int, attempt: int, argv: list[str], sleep: Callable[[float], None] = time.sleep) -> int:
     """`dispatch.py run`: start `argv` in the current folder, say its pid, wait for its end, then trace that end.
 
-    The command is reaped only once the lock names it (or after the polls of `holds`): the tick reads its start
-    time to write it on the lock, which a command that ends at once would otherwise no longer have. Its output
-    goes to a file, not a pipe, so that a process it leaves behind cannot make the wait last.
+    The command is reaped only once the lock names it (or after the polls of `holds`): on Linux, the tick can thus
+    read the start time it writes on the lock even of a command that ends at once. On Windows an ended process gives
+    no start time: the claim of a command that ends before that read is undone. Its output goes to a file, not a
+    pipe, so that a process it leaves behind cannot make the wait last.
     """
     root = Path(handoff_header.main_checkout_path(project))
     with tempfile.TemporaryFile() as printed:

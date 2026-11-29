@@ -223,6 +223,7 @@ class TheLock(RunCase):
             self.assertEqual([line["code"] for line in self.ends()], [0])
             self.assertTrue(until(lambda: self.state(where) == "dead"), self.state(where))
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "only Linux gives the start time of an ended process, from /proc, until it is reaped")
     def test_455_a4_a_command_that_ends_before_it_is_locked_keeps_its_claim_and_reads_dead(self) -> None:
         """F-0003, #455 A4: the command is reaped once the lock names it, so the tick still reads the start it locks."""
         self.launch = SlowToLock()

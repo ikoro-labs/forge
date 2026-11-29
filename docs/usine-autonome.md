@@ -647,7 +647,9 @@ pid au tick, l'attend, puis ajoute à la trace une ligne `end` : `ticket`, `atte
 négatif quand un signal l'a terminée) et `seconds`. Le pid écrit sur le verrou reste celui de la commande : le verrou
 se lit vivant pendant le passage et mort après, défaire une revendication arrête la commande, et une commande qui ne
 peut pas être lancée la défait comme avant. Le processus intermédiaire ne relève la fin de la commande (`wait`)
-qu'une fois ce pid sur le verrou, ou après 5 s : le tick lit ainsi l'heure de départ d'une commande finie aussitôt.
+qu'une fois ce pid sur le verrou, ou après 5 s : sous Linux, le tick lit ainsi l'heure de départ d'une commande finie
+aussitôt. Sous Windows, un processus terminé ne donne plus son heure de départ : la revendication d'une commande finie
+avant cette lecture est défaite, comme pour tout pid sans heure de départ (lu dans le code, non essayé sous Windows).
 
 La sortie de la commande va dans un fichier temporaire, effacé à sa fermeture, et non dans un tube : un processus que
 la commande laisse derrière elle ne retarde pas la ligne. Quand cette sortie est le résultat JSON de `claude -p`
