@@ -267,8 +267,9 @@ pas. Il n'a été éprouvé que par les tests du dépôt (`tests/test_guard_code
 `tests/test_guard_coder_option_value.py`), qui lui donnent des commandes écrites ; ce garde n'a jamais
 été essayé dans une vraie session de coder, et le refus tel que l'agent le reçoit n'a pas été vu.
 
-Avec la clé `required-contexts`, la CI s'attend sans modèle (ticket #424). `forge:coder` rend la main dès sa PR
-ouverte, et `forge:qc`, avant de prendre le tour de relecture et à chaque tête, lance en fond
+Avec la clé `required-contexts`, la CI s'attend sans modèle (ticket #424). `forge:coder` ne lance que les tests
+qu'il ajoute ou modifie et ceux des fichiers qu'il touche, puis `ci-replay-light` : la CI joue la suite complète.
+Il rend la main dès sa PR ouverte, et `forge:qc`, avant de prendre le tour de relecture et à chaque tête, lance en fond
 `plugins/forge/scripts/ci_wait.py <projet> <pr>`, qui lit `gh pr checks` toutes les 15 s, 3600 s au plus. Un check
 rouge (code 1) repart vers un coder en mode correction, sans verdict ni tour de revue ; au troisième rouge d'un même
 check, sur un appel faux, un `gh` illisible ou le délai, la PR reçoit `needs-your-attention`. Le délai d'outil de

@@ -1,4 +1,5 @@
-"""`scripts/ci_wait.py`: the CI of a pull request awaited without a model (ticket #424, A2).
+"""`scripts/ci_wait.py`: the CI of a pull request awaited without a model (ticket #424, A2), and the
+coders left with targeted tests (A3).
 
 `gh` and the clock are simulated; `git`, which the configuration reader calls, runs for real in a
 throwaway repository.
@@ -222,6 +223,42 @@ class BuildAndCoder(unittest.TestCase):
         self.assertIn("plugins/forge/scripts/ci_wait.py", page)
         tree = (support.REPO_ROOT / "docs" / "contribuer.md").read_text(encoding="utf-8")
         self.assertIn("scripts/ci_wait.py", tree)
+
+
+class TargetedTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.coder = flat("agents", "coder.md")
+        self.check = self.coder[self.coder.index("## 4. Vérifier"):self.coder.index("**Toute suite et toute sonde")]
+
+    def test_with_the_key_the_coder_runs_targeted_tests_and_never_the_full_suite(self) -> None:
+        """No F-NNNN: ticket #424, A3: clé déclarée : tests ajoutés, modifiés ou des fichiers touchés, bornés."""
+        with_key = self.check[self.check.index("Avec la clé `required-contexts`"):self.check.index("Sans la clé `required-contexts`")]
+        for text in ("tu ajoutes ou modifies", "des fichiers que tu touches", "par le lanceur borné", "jamais la suite complète", "`ci-replay-light`", "« sans objet (clé `ci-replay-light` absente) »", "Tu n'attends jamais la CI"):
+            self.assertIn(text, with_key)
+
+    def test_without_the_key_the_coder_replays_ci_replay_as_before(self) -> None:
+        """No F-NNNN: ticket #424, A3: sans `required-contexts`, chaque commande de `ci-replay`, comme avant."""
+        without = self.check[self.check.index("Sans la clé `required-contexts`"):]
+        self.assertIn("lance chaque commande de la clé `ci-replay`, puis les suites des contextes touchés", without)
+
+    def test_sync_and_correction_replay_the_same_step(self) -> None:
+        """No F-NNNN: ticket #424, A3: les modes sync et correction ne redemandent pas la suite complète."""
+        for start, end in (("## Mode sync", "## Mode correction"), ("## Mode correction", "## Ce que tu ne fais jamais")):
+            with self.subTest(mode=start):
+                mode = self.coder[self.coder.index(start):self.coder.index(end)]
+                self.assertIn("avec `required-contexts`", mode)
+                self.assertNotIn("Rejoue l'étape 4 entière", mode)
+
+    def test_the_template_the_docs_and_the_pr_template_say_the_ci_runs_the_full_suite(self) -> None:
+        """No F-NNNN: ticket #424, A3: le gabarit, la page d'installation et le gabarit de PR disent la même règle."""
+        template = flat("templates", "usine.md")
+        replay = template[template.index("Les commandes qui rejouent la CI en local"):template.index("La borne de toute suite")]
+        self.assertIn("`forge:coder` n'y lance pas la suite complète", replay)
+        page = " ".join((support.REPO_ROOT / "docs" / "installation.md").read_text(encoding="utf-8").split())
+        self.assertIn("la CI joue la suite complète", page)
+        body = " ".join((support.REPO_ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8").split())
+        self.assertIn("CI runs the full suite", body)
+        self.assertIn("tests/test_<name>.py", body)
 
 
 if __name__ == "__main__":

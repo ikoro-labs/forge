@@ -147,7 +147,13 @@ lançant. Charge aussi le skill de chaque domaine que le ticket touche, parmi ce
 
 ## 4. Vérifier comme la CI
 
-Lance chaque commande de la clé `ci-replay`, puis les suites des contextes touchés.
+**Avec la clé `required-contexts`**, la CI joue la suite complète, pas toi. Lance, par le lanceur borné
+ci-dessous, les tests que tu ajoutes ou modifies et ceux des fichiers que tu touches, jamais la suite
+complète : une commande de `ci-replay` qui la joue se limite à ces fichiers de test. Lance ensuite chaque
+commande de la clé `ci-replay-light` ; clé absente, « sans objet (clé `ci-replay-light` absente) », et
+tu n'en tires aucune de `ci-replay`. Tu n'attends jamais la CI.
+
+**Sans la clé `required-contexts`**, lance chaque commande de la clé `ci-replay`, puis les suites des contextes touchés.
 
 **Toute suite et toute sonde se lance par le lanceur borné**, celles de la boucle rouge puis verte
 du §3 comprises : `uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/scripts/bounded_run.py" -- <commande>`.
@@ -244,8 +250,9 @@ pour que la revue mesure le head qui fusionnera.
    deux côtés survit, avec sa définition entière ; relis la section après résolution. Un conflit
    dans du code se résout en faisant tenir les critères des deux tickets, preuves à l'appui. Un
    conflit que tu ne sais pas résoudre sans trancher une question de la spec : `BLOCKED`.
-4. Rejoue l'étape 4 entière, taille comprise : la fusion de la base ne compte pas dans la taille,
-   mais une résolution qui ajoute des lignes, si.
+4. Rejoue l'étape 4, taille comprise (avec `required-contexts`, les tests des fichiers que la PR et la
+   résolution touchent) : la fusion de la base ne compte pas dans la taille, mais une résolution qui ajoute
+   des lignes, si.
 5. `git push origin HEAD:<branche de la PR>` (sans `-f` : la fusion descend du head poussé, la
    poussée est une avance rapide), puis ajoute à la section **Preuves** de la PR une ligne
    `Synchronisée avec <base> à <sha> : conflits dans <fichiers>, ou aucun` (`gh pr edit <n> --body-file`).
@@ -264,7 +271,7 @@ revue.
    l'étape 2.
 2. Pour chaque `BLOCKER` : le test qui reproduit son scénario d'échec d'abord, rouge, puis la
    correction. **Preuves** recopie la sortie rouge de ce test avec la raison de l'échec.
-3. Rejoue l'étape 4 entière, taille comprise.
+3. Rejoue l'étape 4, taille comprise (avec `required-contexts`, ses tests ciblés).
 4. `git push origin HEAD:<branche de la PR>`, sans `-f`.
 
 **Checks rouges de la CI.** Lancé avec les noms des checks rouges au lieu d'un verdict, tu corriges ces
