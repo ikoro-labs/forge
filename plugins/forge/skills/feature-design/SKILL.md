@@ -68,6 +68,16 @@ Applique `${CLAUDE_PLUGIN_ROOT}/templates/features/protocole.md`, document `desi
      `ticket-size-max`, la taille reste estimée et écrite, et la coupe est « sans objet (clé
      `ticket-size-max` absente) » : aucun seuil n'est deviné ni écrit ici, et un ticket n'est pas coupé
      pour sa taille.
+   - **La durée.** Quand la clé `part-duration-max` est déclarée (une durée en minutes), estime pour
+     chaque ticket les minutes que prendra le `forge:coder` qui le code, et écris-les dans le corps de
+     chaque ticket publié sur une ligne `Durée estimée : <n> min` ; chaque partie d'un ticket coupé a la
+     sienne, `Durée estimée (partie k) : <n> min`, avec les points qu'elle livre. Un ticket estimé
+     au-dessus de la clé est coupé en parties du même ticket, chacune livrant des points entiers en
+     `Refs #n`, estimée au plus à la clé, dans les PR que la clé `ticket-pr-cap` admet : une partie est
+     une PR du ticket, jamais un ticket nouveau. Un ticket qu'aucune coupe ne fait tenir ainsi n'est pas
+     publié tel quel : recoupe la feature dans son budget de tickets (`feature-tickets`). Sans la clé,
+     « sans objet (clé `part-duration-max` absente) » : aucune ligne de durée n'est exigée, aucun seuil
+     n'est deviné ni écrit ici.
    - **Les zones.** La clé `zones` (une zone par ligne) liste les zones du projet. Une fois un ticket
      publié, pose-lui une étiquette `zone:<zone>` par zone qu'il touche, d'après les fichiers que le
      design lui annonce, avec `zone_labels.py ticket` (une option `--zone` par zone, `--apply` pour
