@@ -451,7 +451,10 @@ class Dispatcher:
 
     def git(self, *args: str, folder: Path | None = None) -> str:
         """Run `git` in `folder` (the main checkout by default); OSError with its first words when it fails."""
-        done = subprocess.run(["git", *args], cwd=folder or self.root, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, timeout=GIT_TIMEOUT)  # a fixed argv: no shell
+        try:
+            done = subprocess.run(["git", *args], cwd=folder or self.root, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, timeout=GIT_TIMEOUT)  # a fixed argv: no shell
+        except subprocess.TimeoutExpired as error:
+            raise OSError(f"git {args[0]} n'a pas fini en {GIT_TIMEOUT} s") from error
         if done.returncode != 0:
             raise OSError(f"git {args[0]} a échoué : {done.stderr.strip()[:200]}")
         return done.stdout

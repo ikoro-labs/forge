@@ -8,6 +8,8 @@ temporary one, `gh` and `launch` stand-ins, HOME isolated, no CLAUDE_ or GIT_ va
 
 import json
 import os
+import shutil
+import subprocess
 import unittest
 from collections.abc import Mapping
 from pathlib import Path
@@ -71,6 +73,7 @@ class Worktrees(Base):
                 self.assertNotEqual(folder, root)
                 self.assertTrue((folder / ".git").is_file(), "a linked worktree, not a copy")
                 self.assertEqual(git(folder, self.home(where), "rev-parse", "HEAD").strip(), base)
+                self.assertEqual(git(folder, self.home(where), "branch", "--show-current").strip(), "", "detached: no branch is taken")
                 self.assertEqual(self.lock_fields(where, number)["worktree"], str(folder))
                 self.assertEqual(folder.name, f"forge-dispatch-{number}", "outside the `agent-*` prefix")
                 self.assertEqual(folder.parent, root / ".claude" / "worktrees")
@@ -98,13 +101,36 @@ class Worktrees(Base):
         for fail in (None, OSError("no such program")):
             with self.subTest(fail=fail), project(world()) as where:
                 folder = self.leave_tree(where)
-                (folder / "notes.txt").write_text("unpushed work", encoding="utf-8")
                 self.launch = Probing(pid=self.agent_pid(), fail=fail)
                 code, out, err, _ = self.tick(where, Gh([ticket(12)]))
                 self.assertEqual(code, 0 if fail is None else 1, out + err)
                 self.assertEqual([call[1] for call in self.launch.calls], [folder])
-                self.assertEqual((folder / "notes.txt").read_text(encoding="utf-8"), "unpushed work")
-                self.assertEqual(self.trees(where), [os.path.realpath(where), str(folder)])
+                self.assertEqual(self.trees(where), [os.path.realpath(where), str(folder)], "a clean tree it did not make stays")
+                self.assertNotIn("à retirer", err)
+
+    def test_a63_a_tree_registered_but_whose_folder_is_gone_does_not_stop_a_new_one(self) -> None:
+        """F-0003 A63 (Q9): an agent's folder deleted by hand leaves git a stale entry; the tick prunes it and makes the tree."""
+        with project(world()) as where:
+            shutil.rmtree(self.leave_tree(where))
+            code, out, err, _ = self.tick(where, Gh([ticket(12)]))
+            self.assertEqual((code, selected(out)), (0, [12]), err)
+            self.assertEqual(len(self.trees(where)), 2)
+
+    def test_a63_a_git_that_does_not_finish_is_a_failed_claim_not_a_traceback(self) -> None:
+        """F-0003 A63, A46: `git worktree add` over its delay: the claim is undone, code 1, a line that names git."""
+        real = subprocess.run
+
+        def slow(argv: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess:
+            if argv[1:3] == ["worktree", "add"]:
+                raise subprocess.TimeoutExpired(argv, 60)
+            return real(argv, *args, **kwargs)  # type: ignore[call-overload]  # a pass-through of the caller's own arguments
+
+        with project(world()) as where, mock.patch("dispatch.subprocess.run", side_effect=slow):
+            code, out, err, gh = self.tick(where, Gh([ticket(12)]))
+            self.assertEqual((code, gh.writes(), self.launch.calls), (1, [], []), out)
+            self.assertIn("git worktree n'a pas fini en 60 s", err)
+            self.assertNotIn("Traceback", err)
+            self.assertFalse(self.lock_file(where, 12).exists())
 
     def test_a63_a_tree_that_cannot_be_removed_is_named_and_the_rest_of_the_undo_still_runs(self) -> None:
         """F-0003 A63, A46: the agent wrote a file before the launch failed; `git worktree remove` refuses, so the tree stays and is named."""
@@ -156,21 +182,22 @@ class Sweeping(Base):
         self.assertIn("#5 : arbre de travail retiré", out)
 
     def test_q9_a_tree_that_is_not_clean_pushed_and_closed_is_left_and_the_reason_said(self) -> None:
-        """F-0003 A63 (Q9): the ticket open, an agent alive, an untracked file, a change to a tracked file, an unpushed commit."""
+        """F-0003 A63 (Q9): the ticket open, an agent alive or a lock unreadable, an untracked file, a change to a tracked file, an unpushed commit."""
         with project(world()) as where:
             home = self.home(where)
-            trees = {number: self.leave_tree(where, number) for number in (1, 2, 3, 4, 5)}
+            trees = {number: self.leave_tree(where, number) for number in (1, 2, 3, 4, 5, 6)}
             (trees[3] / "new.txt").write_text("x", encoding="utf-8")
             (trees[4] / "README.md").write_text("changed", encoding="utf-8")
             (trees[5] / "f.txt").write_text("x", encoding="utf-8")
             git(trees[5], home, "add", "f.txt")
             git(trees[5], home, "commit", "-q", "-m", "unpushed")
             self.put_lock(where, 2, live=True)
-            gh = self.closed(2, 3, 4, 5)
+            self.put_lock(where, 6, text="{broken")
+            gh = self.closed(2, 3, 4, 5, 6)
             gh.issues[1] = ticket(1, labels=())
             code, out, err, _ = self.tick(where, gh)
             self.assertEqual(code, 0, err)
-            self.assertEqual(len(self.trees(where)), 6, "all five stay")
+            self.assertEqual(len(self.trees(where)), 7, "all six stay")
         for number, why in ((3, "changements non validés"), (4, "changements non validés"), (5, "commits non poussés")):
             self.assertIn(f"#{number} laissé : {why}", out)
 
@@ -178,11 +205,13 @@ class Sweeping(Base):
         """F-0003 A63 (Q9): the `agent-*` trees are the cleanup hook's, and a name that is no ticket number is nobody's."""
         with project(world()) as where:
             base = Path(os.path.realpath(where)) / ".claude" / "worktrees"
-            for name in ("agent-abc", "forge-dispatch-x", "forge-dispatch-9"):
-                (base / name).mkdir(parents=True)  # no `.git` file in any: none is a linked worktree
+            for name in ("agent-abc", "forge-dispatch-x"):  # linked worktrees both, clean at `origin/main`
+                git(where, self.home(where), "worktree", "add", "-q", "--detach", str(base / name), "origin/main")
+            (base / "forge-dispatch-9").mkdir()  # no `.git` file: not a linked worktree
             code, _, err, gh = self.tick(where)
             self.assertEqual(code, 0, err)
             self.assertEqual(len(list(base.iterdir())), 3)
+            self.assertEqual(len(self.trees(where)), 3)
             self.assertEqual([call for call in gh.calls if "issues/" in call[-1] and "?" not in call[-1]], [])
 
     def test_q9_a_tree_git_cannot_remove_stays_and_a_gh_read_that_fails_exits_1(self) -> None:
@@ -217,6 +246,7 @@ class Zones(Base):
             self.assertEqual((code, selected(out)), (0, [10]), err)
             self.assertIn("#20 laissé : la zone `hooks` est tenue par un agent", out)
             self.assertEqual(self.lock_fields(where, 10)["zones"], ["hooks"])
+            self.assertEqual(self.trees(where)[1:], [str(self.launch.calls[0][1])], "no lock and no tree for the one that waits")
             self.assertFalse(self.lock_file(where, 20).exists())
             _, out, _, _ = self.tick(where, gh)
             self.assertEqual(selected(out), [], "the agent of #10 still runs: the zone stays held")
@@ -240,18 +270,23 @@ class Zones(Base):
             _, out, _, _ = self.tick(where, Gh([ticket(1), ticket(2)]))
             self.assertEqual(selected(out), [1, 2])
         with project(world(slots="3")) as where:
-            _, out, _, _ = self.tick(where, Gh([zoned(1, "api", "ui"), zoned(2, "ui", "db"), zoned(3, "db")]))
-            self.assertEqual(selected(out), [1, 3], "#2 clashes with #1 on `ui`")
-            self.assertEqual(self.lock_fields(where, 1)["zones"], ["api", "ui"])
+            _, out, _, _ = self.tick(where, Gh([zoned(1, "ui", "api"), zoned(2, "ui", "db"), zoned(3, "db"), zoned(4, "")]))
+            self.assertEqual(selected(out), [1, 3, 4], "#2 clashes with #1 on `ui`; a bare `zone:` label names no zone")
+            self.assertEqual(self.lock_fields(where, 1)["zones"], ["api", "ui"], "sorted")
+            self.assertEqual(self.lock_fields(where, 4)["zones"], [])
+        with project(world(slots="3")) as where:
+            self.hold(where, 7, "ui", "api")
+            _, out, _, _ = self.tick(where, Gh([zoned(1, "ui", "api")]))
+            self.assertIn("la zone `api` est tenue", out, "the first clashing zone in alphabetical order is named")
 
     def test_c07_a_dead_lock_and_an_unreadable_one_hold_no_zone(self) -> None:
         """F-0003 C07: only an agent alive holds a zone; a lock whose zones cannot be read names none."""
-        with project(world(slots="3")) as where:
+        with project(world(slots="4")) as where:
             self.hold(where, 7, "hooks", live=False)
             self.put_lock(where, 8, text="{broken")
             self.put_lock(where, 9, live=True, text=json.dumps({"ticket": "9", "pid": os.getpid(), "start": "", "zones": "hooks"}))
-            _, out, err, _ = self.tick(where, Gh([zoned(10, "hooks")]))
-            self.assertEqual(selected(out), [10], err)
+            _, out, err, _ = self.tick(where, Gh([zoned(10, "hooks"), zoned(11, "h")]))  # a string is no list of zones, never its letters
+            self.assertEqual(selected(out), [10, 11], err)
 
     def test_c07_a_relaunch_waits_while_its_zone_is_held_and_posts_no_marker(self) -> None:
         """F-0003 C07, A52: a dead agent whose zone another live agent holds is not relaunched yet, so no comment is posted."""
@@ -262,6 +297,19 @@ class Zones(Base):
             code, out, err, _ = self.tick(where, gh)
             self.assertEqual((code, self.launch.calls, gh.comments), (0, [], {}), err)
             self.assertIn("#12 laissé : la zone `hooks` est tenue par un agent", out)
+
+
+class Slots(Base):
+    def test_a66_an_agent_slots_that_is_not_an_integer_above_zero_launches_nothing_and_cites_the_line(self) -> None:
+        """F-0003 A66: five tickets ready and a bad line: no agent, no lock, no worktree, no `gh` write, the line cited, code 2."""
+        for value in ("0", "-1", "2.5", "three", "", "3 places"):
+            with self.subTest(value=value), project(world(slots=value)) as where:
+                code, out, err, gh = self.tick(where, Gh([ticket(number) for number in range(1, 6)]))
+                self.assertEqual(code, 2, out)
+                self.assertIn(f"clé `agent-slots` : `{value}` n'est pas un entier supérieur à 0", err)
+                self.assertEqual((self.launch.calls, gh.calls), ([], []))
+                self.assertEqual(self.trees(where), [os.path.realpath(where)])
+                self.assertFalse(self.lock_file(where, 1).parent.exists(), "no lock folder was made")
 
 
 if __name__ == "__main__":
