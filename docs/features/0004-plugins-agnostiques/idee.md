@@ -7,6 +7,9 @@ etat: active
 demande_par: interne, l'humain de la clé accepting-human (demande du 2026-11-28, relayée par sa session de pilotage)
 issue: 395
 date: 2026-11-28
+type: idea
+description: "L'idée propose de garder tout ce que forge fait aujourd'hui en le séparant en un cœur neutre et en un adaptateur par outil d'agent, Codex étant le deuxième candidat."
+tags: [outils-agent, adaptateurs, compatibilite]
 ---
 
 # F-0004 : plugins indépendants de l'outil d'agent, un coeur neutre et des adaptateurs minces

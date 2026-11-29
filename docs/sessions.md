@@ -1,3 +1,9 @@
+---
+type: runbook
+description: "Le guide fixe la règle d’une session active par dépôt et décrit le premier geste ainsi que la passation drainée vers une session suivante."
+tags: [sessions, depot, passation, concurrence]
+---
+
 # Sessions : une par dépôt, et la passation drainée
 
 Ce que suit toute session d'un projet qui utilise forge, et comment une session passe la main à la

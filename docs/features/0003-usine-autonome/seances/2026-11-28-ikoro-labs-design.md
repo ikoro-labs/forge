@@ -3,6 +3,9 @@ feature: F-0003
 seance: 2026-11-28-ikoro-labs-design
 participants: agent de design (sous-agent de la session forge), forge:product-owner, forge:staff-engineer
 sujet: trancher les questions techniques du design de F-0003 que le code et la documentation ne tranchent pas
+type: session
+description: "La séance rapporte les décisions techniques prises pour le design de F-0003 lorsque le code et la documentation ne suffisaient pas à trancher."
+tags: [design, decisions-techniques, sources]
 ---
 
 # Séance du 2026-11-28 : design de F-0003

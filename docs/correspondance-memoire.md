@@ -1,3 +1,9 @@
+---
+type: reference
+description: "Le relevé classe les entrées de mémoire du poste selon qu’elles sont reprises par le plugin, documentées pour le projet ou laissées sans règle."
+tags: [memoire, documentation, regles]
+---
+
 # La mémoire d'un poste, rangée dans le dépôt
 
 Relevé le 2026-11-17 : la mémoire du projet, sur le poste qui contribue, compte **21 entrées**. Une

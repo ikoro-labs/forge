@@ -3,6 +3,9 @@ feature: F-0002
 seance: 2026-11-22-ikoro-labs-cadrage
 participants: ikoro-labs (humain, a tapé `/forge:feature-frame`), l'agent de la session forge, forge:product-owner et forge:staff-engineer (agents décideurs)
 sujet: cadrer F-0002 (problème, périmètre, taille, observabilité, risques, critères d'arrêt)
+type: session
+description: "La séance rapporte les sources et décisions échangées pour cadrer le problème, le périmètre, la taille, les risques et les critères d’arrêt de F-0002."
+tags: [cadrage, perimetre, risques, criteres]
 ---
 
 # Séance du 2026-11-22 : cadrage de F-0002

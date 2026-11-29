@@ -1,3 +1,9 @@
+---
+type: reference
+description: "La page définit les indicateurs de service de l’usine, leurs sources de mesure, leurs fenêtres et les informations produites par la commande de calcul."
+tags: [indicateurs, service, mesures, objectifs]
+---
+
 # Les indicateurs de service de l'usine
 
 Une usine qui fusionne seule doit dire si elle s'améliore. `factory_slo.py` calcule ses indicateurs

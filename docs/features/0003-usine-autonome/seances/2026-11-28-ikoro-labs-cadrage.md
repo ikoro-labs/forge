@@ -3,6 +3,9 @@ feature: F-0003
 seance: 2026-11-28-ikoro-labs-cadrage
 participants: session forge (relais 9 du 2026-11-28, agent), forge:product-owner, forge:staff-engineer
 sujet: trancher le périmètre, la taille, l'ordre et les mécanismes du cadrage de F-0003
+type: session
+description: "La séance consigne les arbitrages de périmètre, taille, ordre et mécanismes qui alimentent le cadrage de F-0003."
+tags: [cadrage, perimetre, arbitrages, mecanismes]
 ---
 
 # Séance du 2026-11-28 : cadrage de F-0003

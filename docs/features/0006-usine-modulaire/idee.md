@@ -7,6 +7,9 @@ etat: active
 demande_par: interne, l'humain de la clé accepting-human (demande du 2026-11-28, relayée par sa session de pilotage)
 issue: 414
 date: 2026-11-28
+type: idea
+description: "L’idée propose une usine modulaire dont les projets choisissent agents et portes depuis le poste de pilotage, au moyen de demandes converties en PR de configuration."
+tags: [modularite, agents, portes, poste-de-pilotage]
 ---
 
 # F-0006 : une usine modulaire par projet, un coeur non retirable et le reste au choix

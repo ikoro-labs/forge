@@ -3,6 +3,9 @@ feature: F-0002
 seance: 2026-11-22-ikoro-labs-brainstorm
 participants: ikoro-labs (humain), l'agent de la session forge, forge:staff-engineer (agent décideur)
 sujet: trancher les premières questions de l'idée F-0002 avant le cadrage
+type: session
+description: "La séance consigne les premières décisions techniques de F-0002 et les questions encore ouvertes avant le cadrage des règles de code."
+tags: [decisions-techniques, questions, regles-de-code]
 ---
 
 # Séance du 2026-11-22 : les premières questions de F-0002

@@ -8,6 +8,9 @@ destinataires: ikoro-labs
 version: c45a2da (tête de main, non publiée ; la dernière version publiée est forge 1.21.0)
 base: c45a2da
 date: 2026-11-25
+type: acceptance-record
+description: "La recette relie chaque critère de la spécification aux tests qui prouvent son respect dans la feature des règles de code."
+tags: [criteres, tests, preuve]
 ---
 
 # F-0002 : recette

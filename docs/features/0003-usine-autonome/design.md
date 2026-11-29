@@ -10,6 +10,9 @@ adr: aucun
 feature-tickets: 12
 base: c2ecef9
 date: 2026-11-28
+type: design
+description: "Le design décrit les modules, interfaces et séquence de réalisation de l’usine autonome à partir du cadrage et de la spécification acceptés."
+tags: [autonomie, modules, interfaces, implementation]
 ---
 
 # F-0003 : design

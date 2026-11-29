@@ -1,3 +1,9 @@
+---
+type: reference
+description: "La page décrit les niveaux de modèle et d’effort des rôles, les moyens de réduire les sorties de tests et la mesure des jetons consommés."
+tags: [modeles, effort, jetons, cout]
+---
+
 # Modèles, effort et jetons
 
 Ce que coûte l'usine, et comment le réduire ou le mesurer : le modèle et l'effort de chaque rôle,

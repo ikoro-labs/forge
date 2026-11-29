@@ -7,6 +7,9 @@ accepte_le: 2026-11-23
 destinataires: ikoro-labs (humain de la clé `accepting-human`, relit au titre du métier et décide par `/forge:feature-accept`), puis l'agent qui implémente ; forge:qc relit
 base: 0c32a60
 date: 2026-11-23
+type: spec
+description: "La spécification décrit les comportements à construire pour faire respecter les règles de code d’un projet et les critères qui permettront de vérifier leur réalisation."
+tags: [regles-de-code, comportements, criteres]
 ---
 
 # F-0002 : spécification

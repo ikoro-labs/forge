@@ -3,6 +3,9 @@ feature: F-0005
 seance: 2026-11-29-ikoro-labs-cadrage
 participants: ikoro-labs (humain de la clé `accepting-human`, réponses relayées par sa session de pilotage), la session forge (qui les reporte)
 sujet: les deux questions réservées à l'humain, Q1 et Q13 de la séance du 2026-11-28
+type: session
+description: "La séance consigne les réponses aux deux questions réservées à l’humain qui restaient ouvertes dans le cadrage de F-0005."
+tags: [reponses, questions-ouvertes, cadrage]
 ---
 
 # Séance du 2026-11-29 : réponses à Q1 et Q13

@@ -1,3 +1,9 @@
+---
+type: runbook
+description: "La procédure décrit comment rédiger une revue d’incident sans blâme et la conclure par un correctif tenu par une machine ou le jeu de référence."
+tags: [incidents, revue, correctifs, controles]
+---
+
 # Les incidents, chacun devenu un contrôle
 
 Un incident réparé dans la mémoire d'un poste, ou par une consigne, revient sur un autre poste ou

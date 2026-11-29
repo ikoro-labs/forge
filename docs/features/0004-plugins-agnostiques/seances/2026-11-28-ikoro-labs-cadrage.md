@@ -3,6 +3,9 @@ feature: F-0004
 seance: 2026-11-28-ikoro-labs-cadrage
 participants: ikoro-labs (humain de la clé `accepting-human`, par sa session de pilotage), la session forge, forge:product-owner, forge:staff-engineer
 sujet: trancher les questions du cadrage que les faits ne règlent pas
+type: session
+description: "La séance consigne les sources et arbitrages de cadrage de F-0004, notamment le périmètre de compatibilité et l’ordre des travaux."
+tags: [cadrage, compatibilite, perimetre, ordre]
 ---
 
 # Séance du 2026-11-28 : cadrage de F-0004

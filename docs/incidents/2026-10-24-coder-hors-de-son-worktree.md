@@ -1,3 +1,9 @@
+---
+type: rex
+description: "Le retour explique comment un coder pouvait écrire hors de son worktree et le contrôle qui refuse désormais ces écritures et commandes Git."
+tags: [worktree, ecriture, isolation, garde]
+---
+
 # Un coder écrit hors de son worktree
 
 - Date : 2026-10-24

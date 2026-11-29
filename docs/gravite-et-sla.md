@@ -1,3 +1,9 @@
+---
+type: reference
+description: "La page définit les classes de gravité des défauts, les critères d’attribution et les délais de prise en charge, correction et publication associés."
+tags: [gravite, defauts, delais, sla]
+---
+
 # Les classes de gravité et les engagements de délai
 
 Tous les défauts ne se valent pas : un garde contourné n'attend pas dans la même file qu'une phrase

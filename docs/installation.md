@@ -1,3 +1,9 @@
+---
+type: runbook
+description: "Le guide détaille les prérequis, l’installation, la configuration et les mises à niveau de forge, ainsi que les gestes réservés et les limites connues."
+tags: [installation, configuration, mise-a-jour, prerequis]
+---
+
 # Installer, configurer, monter de version
 
 Le détail de ce que résume le [`README.md`](../README.md#installer-dans-un-projet) : les prérequis,

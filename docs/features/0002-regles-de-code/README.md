@@ -9,6 +9,9 @@ destinataires: ikoro-labs, un nouvel arrivant, un auditeur
 version: a1058a5 (tête de main, non publiée ; la dernière version publiée est forge 1.21.0)
 base: a1058a5
 date: 2026-11-25
+type: acceptance-record
+description: "Le bilan décrit les règles de code effectivement livrées sur main et distingue l’état présent de ce qui était prévu."
+tags: [regles-de-code, livraison, etat-existant]
 ---
 
 # F-0002 : règles de code figées au cadrage et tenues par des hooks, telle que livrée

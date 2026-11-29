@@ -3,6 +3,9 @@ feature: F-0002
 seance: 2026-11-23-ikoro-labs-spec
 participants: ikoro-labs (humain, a tapé `/forge:feature-spec`), l'agent de la session forge, forge:staff-engineer et forge:product-owner (agents décideurs)
 sujet: écrire la spec de F-0002 (stories, critères, exigences, contrôles, gabarits, contrats)
+type: session
+description: "La séance consigne les réponses des agents décideurs aux questions de spécification de F-0002, avec les sources et les choix produit ou techniques."
+tags: [specification, decisions, sources, regles-de-code]
 ---
 
 # Séance du 2026-11-23 : spec de F-0002

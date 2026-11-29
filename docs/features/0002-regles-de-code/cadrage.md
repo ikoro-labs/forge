@@ -9,6 +9,9 @@ destinataires: ikoro-labs (humain de la clé `accepting-human`, décide par `/fo
 contexte: forge (plugin) ; touchés : hooks, forge:qc-gate, never-weaken, template `usine.md`
 base: 28ab594
 date: 2026-11-22
+type: framing
+description: "Le cadrage fixe comment un projet déclare sa pile et ses règles de code, et comment forge refuse les dépendances hors liste et les hausses silencieuses de dette."
+tags: [regles-de-code, pile, hooks, dette]
 ---
 
 # F-0002 : cadrage

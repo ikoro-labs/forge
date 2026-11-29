@@ -9,6 +9,9 @@ adr: aucun
 feature-tickets: 10
 base: 30a4634
 date: 2026-11-23
+type: design
+description: "Le design situe les modules, les interfaces et l’ordre de construction des contrôles qui appliquent les règles de code déclarées par un projet."
+tags: [regles-de-code, modules, interfaces, implementation]
 ---
 
 # F-0002 : design
