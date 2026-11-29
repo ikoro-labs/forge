@@ -93,9 +93,15 @@ def read(path: Path) -> Lock | None:
 
 
 def held(project: Path) -> list[Lock]:
-    """The readable locks of `project` whose process is alive."""
+    """The readable locks of `project` whose process is alive, the review turn left out.
+
+    The turn of `forge:qc` (`review.json`) is held by a session of the human as well as by an agent: it says nothing of
+    a dispatcher's agent, which is what the callers of this function ask (`handoff_header.other_sessions`, the stop hook).
+    """
     found = []
     for path in sorted(locks_dir(project).glob("*.json")):
+        if path.stem == REVIEW:
+            continue
         lock = read(path)
         if lock is not None and lock.alive:
             found.append(lock)

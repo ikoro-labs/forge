@@ -83,6 +83,13 @@ class OccupiedPlaces(unittest.TestCase):
                 self.lock("11", os.getpid(), text=text)
                 self.assertEqual((held(self.repo), status(self.repo, "11"), occupied(self.repo)), ([], "unreadable", 1))
 
+    def test_c07_the_review_turn_is_not_a_lock_of_an_agent_for_the_sessions_that_read_held(self) -> None:
+        """F-0003 A65 (C07): `held` feeds `other_sessions` and the stop hook, which take a pid in it for a dispatcher's agent: not the review's."""
+        self.lock("review", os.getpid())
+        self.lock("q-12", os.getpid())
+        self.lock("11", os.getpid())
+        self.assertEqual(sorted(lock.ticket for lock in held(self.repo)), ["11", "q-12"])
+
     def test_c07_the_locks_of_another_project_are_not_counted(self) -> None:
         """F-0003 A41 (C07): the places are the project's own."""
         other = self.home / "other"

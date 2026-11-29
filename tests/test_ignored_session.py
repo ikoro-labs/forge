@@ -97,6 +97,14 @@ class IgnoredSessions(unittest.TestCase):
         self.lock(pid)
         self.assertEqual(self.sessions(), (0, []))
 
+    def test_a_named_session_that_holds_only_the_review_turn_is_still_listed(self) -> None:
+        """F-0003 A65 (A24): a human's session whose name matches and that runs `/forge:qc` holds `review.json`, not an agent's lock."""
+        self.declare("forge-dispatch-*")
+        pid = self.sleeper()
+        self.register(pid)
+        self.lock(pid, "review")
+        self.assertEqual(self.sessions(), (6, [self.listed(pid)]))
+
     def test_an_exact_name_is_ignored_and_a_neighbour_is_not(self) -> None:
         """F-0003 A24: a name is exact, or a prefix that ends in `*`."""
         self.declare("forge-dispatch-q-9")
