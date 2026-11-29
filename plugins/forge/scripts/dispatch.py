@@ -258,7 +258,7 @@ def apart(argv: list[str], cwd: Path | None, env: Mapping[str, str], **streams: 
     except OSError:
         if not handoff_relay.WINDOWS:
             raise
-        return subprocess.Popen(argv, cwd=cwd, env=dict(env), **{**handoff_relay.detached(breakaway=False), **streams})  # noqa: S603
+        return subprocess.Popen(argv, cwd=cwd, env=dict(env), **{**handoff_relay.detached(breakaway=False), **streams})  # noqa: S603 - a protected key
 
 
 def spawn(argv: list[str], cwd: Path, env: Mapping[str, str], run: Run | None = None) -> int:
