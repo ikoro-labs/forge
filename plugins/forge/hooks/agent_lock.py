@@ -1,4 +1,4 @@
-"""The dispatcher's local lock on a ticket, read side (F-0003, ticket 4 part a).
+"""The dispatcher's local lock on a ticket: claim, takeover, attach, read and release (F-0003, tickets 4 and 8).
 
 One JSON file per ticket, `~/.claude/hooks/state/dispatch/locks/<project>/<ticket>.json`, the project
 path flattened as the relay's counters flatten it. Fields: `ticket`, `pid`, `start` (the value of

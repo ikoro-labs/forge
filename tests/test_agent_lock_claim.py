@@ -15,6 +15,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from hashlib import blake2b
 from pathlib import Path
 from unittest import mock
 
@@ -131,6 +132,61 @@ class Claim(LockCase):
             claim(self.repo, "12", tick_a, "forge-dispatch-a")
         self.assertEqual(intruded, [lock_path(self.repo, "12")])
         self.assertEqual((self.lock_fields("12")["pid"], self.lock_fields("12")["name"]), (tick_b, "forge-dispatch-b"))
+
+    def test_a42_a_tick_that_holds_the_takeover_keeps_it_from_a_second_one_up_to_the_removal(self) -> None:
+        """F-0003 A42: tick B comes after A's compare and before its removal; the mutex makes B raise, A wins.
+
+        Kills: no mutex at all (`if False:` for the creation), and a live mutex owner stepped over. Either lets B
+        remove the dead lock and create its own, which A then removes: two ticks that both believe they hold it.
+        """
+        self.write_lock("12", self.dead_pid())
+        tick_a, tick_b = os.getpid(), self.live_pid()
+        real = _peek
+        reads: list[Path] = []
+
+        def peek(path: Path) -> bytes:
+            raw = real(path)
+            reads.append(path)
+            if len(reads) == 2:  # A's compare in `_free` is done, its `unlink` is next: B runs whole here
+                with self.assertRaises(LockHeld):
+                    claim(self.repo, "12", tick_b, "forge-dispatch-b")
+            return raw
+
+        with mock.patch("agent_lock._peek", side_effect=peek):
+            claim(self.repo, "12", tick_a, "forge-dispatch-a")
+        self.assertGreaterEqual(len(reads), 3, "B read the dead lock too, then gave up on the mutex")
+        self.assertEqual((self.lock_fields("12")["pid"], self.lock_fields("12")["name"]), (tick_a, "forge-dispatch-a"))
+        self.assertEqual(sorted(path.name for path in lock_path(self.repo, "12").parent.iterdir()), ["12.json"])
+
+    def test_a42_a_takeover_mutex_that_cannot_be_read_holds_the_ticket(self) -> None:
+        """F-0003 A42: a mutex file cut short (empty) names no owner; the taker must not step over it.
+
+        Kills: an unreadable mutex stepped over (`owner is not None and owner.alive`), which lets two takers in.
+        """
+        self.write_lock("12", self.dead_pid())
+        dead = lock_path(self.repo, "12").read_bytes()
+        mutex = lock_path(self.repo, "12").with_name(f"12.json.takeover-{blake2b(dead, digest_size=8).hexdigest()}-0")
+        mutex.write_bytes(b"")
+        with self.assertRaises(LockHeld):
+            claim(self.repo, "12", self.live_pid(), "forge-dispatch-12")
+        self.assertEqual(lock_path(self.repo, "12").read_bytes(), dead)
+
+    def test_a54_a_lock_released_between_the_failed_creation_and_the_read_is_claimed(self) -> None:
+        """F-0003 A54: the holder released the lock after the claim found it and before the claim read it.
+
+        Kills: the `continue` on `FileNotFoundError` turned into a raise, which fails a free ticket.
+        """
+        self.write_lock("12", os.getpid())
+        real = _peek
+
+        def peek(path: Path) -> bytes:
+            path.unlink()  # the holder releases it now
+            return real(path)
+
+        tick = self.live_pid()
+        with mock.patch("agent_lock._peek", side_effect=peek):
+            claim(self.repo, "12", tick, "forge-dispatch-12")
+        self.assertEqual(self.lock_fields("12")["pid"], tick)
 
     def test_a42_two_ticks_that_read_the_dead_lock_leave_exactly_one_winner(self) -> None:
         """F-0003 A42: both start from the same dead lock in processes of their own; one claims, the other raises."""

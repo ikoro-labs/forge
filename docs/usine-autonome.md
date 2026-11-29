@@ -402,7 +402,9 @@ Le verrou d'un processus mort est repris sans jamais écarter un verrou vivant q
 reprise passe par un verrou de reprise, nommé par ce qui a été lu (`<n>.json.takeover-<empreinte>-<k>`, créé lui
 aussi par `O_EXCL`), et n'enlève le fichier que s'il est encore, octet pour octet, le verrou mort lu. Un tick tué
 pendant une reprise laisse son verrou de reprise ; le suivant voit son propriétaire mort et passe au numéro
-suivant (8 au plus). `agent_lock.attach` écrit ensuite le pid, l'heure de départ et le nom de l'agent lancé sur
+suivant (8 au plus) ; un verrou de reprise illisible tient le ticket. **Un tick tué entre la création du fichier
+et son écriture le laisse vide, donc illisible, donc tenu** (choix du design : illisible vaut tenu) : le ticket
+reste verrouillé jusqu'à ce qu'un humain retire le fichier, et aucun tick ne le nettoie. `agent_lock.attach` écrit ensuite le pid, l'heure de départ et le nom de l'agent lancé sur
 le verrou, par un fichier temporaire et `os.replace`, et ne recrée jamais un verrou absent ; `agent_lock.status`
 dit `absent`, `alive`, `dead` ou `unreadable`. Le tick les appelle depuis la partie b2 (section suivante).
 Essayé : sous Linux, des tests en processus (quatre coureurs
