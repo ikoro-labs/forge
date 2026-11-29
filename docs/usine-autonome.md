@@ -406,10 +406,9 @@ suivant (8 au plus) ; un verrou de reprise illisible tient le ticket. **Un tick 
 et son écriture le laisse vide, donc illisible, donc tenu** (choix du design : illisible vaut tenu) : le ticket
 reste verrouillé jusqu'à ce qu'un humain retire le fichier, et aucun tick ne le nettoie. `agent_lock.attach` écrit ensuite le pid, l'heure de départ et le nom de l'agent lancé sur
 le verrou, par un fichier temporaire et `os.replace`, et ne recrée jamais un verrou absent ; `agent_lock.status`
-dit `absent`, `alive`, `dead` ou `unreadable`. Le tick les appelle depuis la partie b2 (section suivante).
-Essayé : sous Linux, des tests en processus (quatre coureurs
-qui partent ensemble, un seul gagne) et avec un second tick injecté entre la lecture et la reprise. Pas essayé :
-Windows, que la CI ne lance pas.
+dit `absent`, `alive`, `dead` ou `unreadable`. Le tick les appelle depuis la partie b2 (section suivante). Essayé : sous
+Linux, des tests en processus (quatre coureurs qui partent ensemble, un seul gagne) et avec un second tick injecté entre
+la lecture et la reprise. Pas essayé : Windows, que la CI ne lance pas.
 
 ## Le relevé de base (ticket 6, story 18)
 
@@ -549,9 +548,8 @@ une ligne qui nomme une autre chaîne). Aucun vrai dépôt n'a été lu, et Wind
 
 ## Le tick du répartiteur, côté lecture (ticket 8, partie a)
 
-`dispatch.py tick <projet>` lit ce qu'une passe du répartiteur prendrait. Cette partie lisait seulement : elle ne
-lançait aucun agent et ne revendiquait aucun ticket. La partie b (section suivante) lui fait revendiquer et lancer ;
-ce qui suit décrit ce que le tick lit et où il s'arrête avant d'agir, et reste vrai.
+`dispatch.py tick <projet>` lit ce qu'une passe du répartiteur prendrait. Cette partie ne faisait que lire ; la partie b
+(section suivante) lui fait revendiquer et lancer, et ce qui suit, ce qu'il lit et où il s'arrête avant d'agir, reste vrai.
 
 Ce que le tick lit, dans cet ordre, et où il s'arrête :
 
@@ -597,42 +595,41 @@ suppose qu'il y est, et un ticket qui ne le porte pas n'est jamais prêt. Window
 
 ## La revendication, le lancement et la relance (ticket 8, partie b2)
 
-Le tick revendique ce qu'il a sélectionné et lance un agent par ticket, sans l'attendre. Les clés sont lues comme à
-la partie a ; `dispatch-relaunch-cap` s'y ajoute (un entier, `0` compris, absent permis ; répétée ou illisible, le
-tick sort en code 2), et une `dispatch-command` qu'on ne peut pas découper (un guillemet non fermé) sort aussi en
-code 2, sans rien revendiquer ni citer la commande. **Écart à C06 :** un ticket qui porte `needs-your-attention`
-n'est pas prêt, même avec `ready-for-agent` : au plafond, le ticket garde cette étiquette, et sans cet écart le
-tick suivant le reprendrait.
+Le tick revendique ce qu'il a sélectionné et lance un agent par ticket, sans l'attendre. Il lit `dispatch-relaunch-cap`
+en plus des clés de la partie a (un entier, `0` compris, absent permis). Une clé répétée ou illisible, ou une
+`dispatch-command` qu'on ne peut pas découper (un guillemet non fermé), fait sortir le tick en code 2, sans rien
+revendiquer ni citer la commande. **Écart à C06 :** un ticket qui porte `needs-your-attention` n'est pas prêt, même avec
+`ready-for-agent` ; sans cet écart, un ticket au plafond, qui garde l'étiquette, serait repris.
 
 **Trois prises, dans cet ordre.** Le verrou local (`agent_lock.claim`), l'assigné (`agent-login`, sinon le compte du
-jeton du tick), l'étiquette `agent-claimed`. Un verrou vivant ou illisible est un ticket sur lequel un autre tick
-est : il est laissé, et le tick prend le suivant.
+jeton du tick), l'étiquette `agent-claimed`. Un verrou vivant ou illisible est un ticket sur lequel un autre tick est :
+il est laissé, et le tick prend le suivant.
 
 **Le lancement.** `dispatch-command`, avec `{feature}` (la ligne `Feature: F-NNNN` du ticket), `{ticket}` et `{name}`
 (`forge-dispatch-<n>`), est lancée dans la copie principale du dépôt, détachée du tick. Avec `agent-login` ou
 `agent-token-command`, l'agent reçoit l'environnement de l'App, bâti avant la revendication : une identité qui ne se
-bâtit pas ne revendique rien (code 2). Le pid de l'agent est écrit sur le verrou (`agent_lock.attach`), puis la trace
-`claim` dit le ticket et l'essai. L'arbre de travail de l'agent vient du ticket 9 : le champ `worktree` reste vide.
+bâtit pas ne revendique rien (code 2). Le pid de l'agent est écrit sur le verrou (`agent_lock.attach`). Son arbre de
+travail vient du ticket 9 : le champ `worktree` de la trace reste vide.
 
-**Défaire.** Une prise qui échoue défait les précédentes en ordre inverse (étiquette, assigné, verrou), arrête le
-tick en code 1 et arrête l'agent déjà parti. Un assigné que GitHub ignore en silence compte pour un échec. Le
-défaire ne retire que ce que le tick a posé ; celui d'une relance laisse le verrou, que le tick suivant lit mort et
-compte. **Un défaire qui échoue par `gh`** continue les autres étapes, libère
-le verrou, nomme sur la sortie d'erreur ce qui reste à retirer à la main, et sort en code 1.
+**Défaire.** Une prise qui échoue défait les précédentes en ordre inverse (étiquette, assigné, verrou), arrête l'agent
+déjà parti et le tick en code 1 ; un assigné que GitHub ignore en silence compte pour un échec. Le défaire ne retire que
+ce que le tick a posé : celui d'une relance laisse le verrou, que le tick suivant lit mort et compte. S'il échoue par
+`gh`, les autres étapes continuent, le verrou est libéré, la sortie d'erreur nomme ce qui reste à retirer à la main, et
+le code est 1.
 
-**La relance.** Un ticket `agent-claimed` dont le verrou est mort, ou absent alors que l'assigné est `agent-login`
-(sans cette clé, un verrou absent est laissé), reçoit un commentaire `<!-- forge-dispatch relaunch <n> -->` puis un nouvel agent ; le tick compte ces
-marqueurs et ne garde aucun état. Le commentaire reste si le lancement échoue, et compte pour le plafond. Ne sont pas
-relancés : un verrou vivant ou illisible, un ticket que l'humain tient, un ticket ou une PR ouverte porteurs de
-`needs-your-attention`, un ticket qu'une PR fusionnée ferme. Les relances passent avant les nouvelles revendications.
+**La relance.** Un ticket `agent-claimed` dont le verrou est mort, ou absent alors que l'assigné est `agent-login` (sans
+cette clé, un verrou absent est laissé), reçoit un commentaire `<!-- forge-dispatch relaunch <n> -->` puis un nouvel
+agent ; le tick compte ces marqueurs et ne garde aucun état. Le commentaire reste si le lancement échoue, et compte pour
+le plafond. Ne sont pas relancés : un verrou vivant ou illisible, un ticket que l'humain tient, un ticket ou une PR
+ouverte porteurs de `needs-your-attention`, un ticket qu'une PR fusionnée ferme. Les relances passent avant les
+nouvelles revendications.
 
 **Le plafond.** Au nombre de relances de `dispatch-relaunch-cap`, le ticket perd `agent-claimed` et l'assigné et gagne
-`needs-your-attention` et un commentaire ; la trace dit `cap`, même sans place libre. Sans la clé, la sortie dit
-« sans objet (clé `dispatch-relaunch-cap` absente) » et le ticket gagne seulement `needs-your-attention`. La trace
-(`claim`, `relaunch`, `cap`) porte le ticket et l'essai (1 à la revendication, `n + 1` à la relance `n`), sans jeton
-ni texte de commentaire.
+`needs-your-attention` et un commentaire, même sans place libre. Sans la clé, la sortie dit « sans objet (clé
+`dispatch-relaunch-cap` absente) » et le ticket gagne seulement `needs-your-attention`. La trace (`claim`, `relaunch`,
+`cap`) porte le ticket et l'essai (1 à la revendication, `n + 1` à la relance `n`), sans jeton ni texte de commentaire.
 
 **Essayé, pas essayé.** Essayé sous Linux : un `gh` simulé qui garde les tickets, un lancement simulé, puis le tick
 comme processus avec un faux `gh` et un faux agent. Pas essayé : un vrai agent, un vrai `gh` (les appels `-X POST` et
-`-X DELETE` avec `-f`, l'assignation d'un compte `[bot]`) et Windows. Si le tick est tué entre le lancement et
-`attach`, le suivant lance un second agent : la fenêtre n'est pas fermée.
+`-X DELETE` avec `-f`, l'assignation d'un compte `[bot]`) et Windows. Si le tick est tué entre le lancement et `attach`,
+le suivant lance un second agent : la fenêtre n'est pas fermée.

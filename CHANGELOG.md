@@ -40,16 +40,15 @@ version : la montée de version est celle de la session de publication.
 - Scripts : `dispatch.py tick` (F-0003, ticket 8, partie b2) revendique et lance : le verrou local, l'assigné
   (`agent-login`, sinon le compte du jeton) puis l'étiquette `agent-claimed`, puis `dispatch-command` sans attendre
   l'agent, son pid écrit sur le verrou (`attach`) et une ligne de trace `claim`. Une prise qui échoue défait les
-  précédentes en ordre inverse et arrête le tick en code 1 ; un défaire qui échoue par `gh` nomme ce qui reste. Un
-  agent mort est relancé après un commentaire `<!-- forge-dispatch relaunch <n> -->` ; la clé protégée
-  `dispatch-relaunch-cap` est lue pour la première fois, et au plafond (ou sans la clé) le ticket reçoit
-  `needs-your-attention`, comme quand sa PR ouverte le porte. La page `docs/usine-autonome.md` ne dit plus « aucun
-  répartiteur n'existe encore », et le gabarit `usine.md` ne dit plus qu'aucun script ne lit la clé. Un ticket
-  qui porte `needs-your-attention` n'est pas prêt (écart à C06), un verrou absent n'est relancé qu'avec
-  `agent-login`, et `spawn` reprend `handoff_relay.detached`.
-- Tests : `tests/test_dispatch_claim.py`, avec un `gh` simulé qui garde les tickets, un lancement simulé, puis le
-  tick comme processus avec un faux `gh` et un faux agent, sous Linux. Pas essayé : un vrai agent, un vrai `gh`
-  (`-X POST` et `-X DELETE` avec `-f`, l'assignation d'un compte `[bot]`) et Windows.
+  précédentes en ordre inverse et arrête le tick en code 1 ; un défaire qui échoue par `gh` nomme ce qui reste. Un agent
+  mort est relancé après un commentaire `<!-- forge-dispatch relaunch <n> -->` ; la clé protégée `dispatch-relaunch-cap`
+  est lue pour la première fois : au plafond (ou sans la clé) le ticket reçoit `needs-your-attention`, comme quand sa PR
+  ouverte le porte. Un ticket qui porte `needs-your-attention` n'est pas prêt (écart à C06), un verrou absent n'est
+  relancé qu'avec `agent-login`, et `spawn` reprend `handoff_relay.detached`. `docs/usine-autonome.md` et le gabarit
+  `usine.md` ne disent plus qu'il n'y a pas de répartiteur ni de lecteur de la clé.
+- Tests : `tests/test_dispatch_claim.py` : un `gh` simulé qui garde les tickets, un lancement simulé, puis le tick comme
+  processus avec un faux `gh` et un faux agent, sous Linux. Pas essayé : un vrai agent, un vrai `gh` (`-X POST` et `-X
+  DELETE` avec `-f`, l'assignation d'un compte `[bot]`) et Windows.
 - Resté dehors : l'arbre de travail de l'agent (ticket 9), les zones (ticket 10) et les questions échues (partie c).
 - Skills : `forge:feature-design` lit le seuil de coupe dans `ticket-size-max`, écrit sur chaque ticket publié
   et sur chaque partie la ligne `Taille estimée : <n> lignes lisibles`, et coupe en parties du même ticket
