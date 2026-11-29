@@ -6,6 +6,22 @@ argument-hint: <numéro de PR>
 
 # Revue en deux temps, puis fusion
 
+Une seule relecture tourne à la fois par projet : deux revues en même temps se disputeraient la copie du
+dépôt et fausseraient le contrôle d'état ci-dessous. Avant toute autre chose, les relevés d'état compris,
+prends le tour (`<projet>` est le dépôt, `.` d'ordinaire), la commande lancée avec un délai d'outil de 600 000 ms :
+
+```
+uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/hooks/agent_lock.py" take-review <projet> --wait 540
+```
+
+Code 0 : le tour est à toi, passe aux relevés. Code 1 : une autre relecture le tient, et la commande a attendu
+540 s sans que tu aies rien relevé ni lancé, donc cette attente ne fait pas échouer le contrôle d'état : relance-la
+tant que le code est 1. Code 2 : appel illisible ou session inconnue : pose `needs-your-attention` avec la sortie,
+arrête-toi. Le tour est un verrou de la session : une session qui meurt le libère d'elle-même, une qui l'oublie
+bloque les autres jusqu'à sa fin. Libère-le (`release-review <projet>`, même commande) dès que le verdict et le
+rapport sont postés et la fusion faite ou arrêtée, et à chaque autre arrêt de ce skill. Une correction suivie d'un
+nouveau tour de la même PR reprend le tour à l'étape 1.
+
 Le mesureur et le juge sont deux agents distincts, aux outils différents à dessein :
 `forge:qc-gate` n'a que Bash, `forge:qc-conf` n'a ni Edit ni Write. Le hook `guard_readonly` du
 plugin borne leur Bash, et ne rien modifier reste aussi une consigne de leur rôle. Relève
@@ -276,4 +292,5 @@ que la sonde a imprimé), pour que l'humain voie ce que personne n'a exécuté.
 `Reprise : reportée sur #n` nomme le ticket ouvert où les `MINOR` qui changent un comportement
 sont reportés ; sinon `Reprise : aucune`.
 
-L'étape est finie quand verdict et rapport sont postés, et que la suite qu'ils commandent est faite.
+L'étape est finie quand verdict et rapport sont postés, que la suite qu'ils commandent est faite et que le tour de
+relecture est libéré.

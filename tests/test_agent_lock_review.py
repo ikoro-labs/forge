@@ -1,0 +1,152 @@
+"""F-0003 A65, RSQ-9 (ikoro-labs/forge#408, ticket 9): one `forge:qc` review at a time per project, by a lock of `agent_lock`.
+
+`agent_lock.py take-review <project> [--wait SECONDS]` and `release-review <project>` run in the session that reviews.
+The lock is `review.json` of the project's lock folder, held by the session's pid: a dead session frees it, as a dead
+agent frees its ticket. Every test runs under an isolated HOME, without the CLAUDE_ or GIT_ variables of the session.
+"""
+
+import io
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from collections.abc import Callable
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+import support  # noqa: F401  (puts the plugin's hooks and scripts on the import path)
+from agent_lock import REVIEW_POLL, main, occupied, session_pid, status
+from handoff_header import parent_pid
+
+
+class Review(unittest.TestCase):
+    def setUp(self) -> None:
+        self.home = Path(os.path.realpath(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.repo = self.home / "demo"
+        (self.repo / ".git").mkdir(parents=True)
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for name in [key for key in os.environ if key.startswith(("CLAUDE_", "GIT_"))]:
+            del os.environ[name]
+        os.environ.update(HOME=str(self.home), USERPROFILE=str(self.home))
+        self.sessions: list[subprocess.Popen[bytes]] = []
+        self.addCleanup(self.reap)
+
+    def reap(self) -> None:
+        for process in self.sessions:
+            process.kill()
+            process.wait()
+
+    def session(self) -> int:
+        """A live process standing for a session: its pid is the CLAUDE_PID of a command."""
+        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        self.sessions.append(process)
+        return process.pid
+
+    def run_as(
+        self, pid: int | None, *args: str, sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
+    ) -> tuple[int, str]:  # fmt: skip
+        os.environ.pop("CLAUDE_PID", None)
+        if pid is not None:
+            os.environ["CLAUDE_PID"] = str(pid)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(list(args), sleep, clock)
+        return code, out.getvalue()
+
+    def test_a65_a_second_review_waits_its_turn_and_takes_it_when_the_first_releases(self) -> None:
+        """F-0003 A65: the other session is told who holds the turn, exit 1, and nothing of the holder's is touched."""
+        first, second = self.session(), self.session()
+        self.assertEqual(self.run_as(first, "take-review", str(self.repo))[0], 0)
+        code, out = self.run_as(second, "take-review", str(self.repo))
+        self.assertEqual(code, 1)
+        self.assertIn(f"pid {first}", out)
+        self.assertEqual(status(self.repo, "review"), "alive")
+        self.assertEqual(self.run_as(second, "release-review", str(self.repo))[0], 1, "only the holder frees the turn")
+        self.assertEqual(status(self.repo, "review"), "alive")
+        self.assertEqual(self.run_as(first, "release-review", str(self.repo))[0], 0)
+        self.assertEqual(self.run_as(second, "take-review", str(self.repo))[0], 0)
+
+    def test_a65_the_turn_of_a_session_that_died_is_taken_over_and_the_holder_may_take_it_again(self) -> None:
+        """F-0003 A65: a dead session needs no release; the holder asking twice keeps one turn."""
+        first, second = self.session(), self.session()
+        self.run_as(first, "take-review", str(self.repo))
+        self.assertEqual(self.run_as(first, "take-review", str(self.repo))[0], 0)
+        self.sessions[0].kill()
+        self.sessions[0].wait()
+        self.assertEqual(self.run_as(second, "take-review", str(self.repo))[0], 0)
+        self.assertEqual(status(self.repo, "review"), "alive")
+
+    def test_a65_a_live_review_waits_by_polling_until_the_turn_is_free_or_its_delay_ends(self) -> None:
+        """F-0003 A65: with `--wait` the call sleeps between tries; the turn freed meanwhile is taken, a delay ended is exit 1."""
+        first, second = self.session(), self.session()
+        self.run_as(first, "take-review", str(self.repo))
+        slept: list[float] = []
+
+        def freeing(seconds: float) -> None:
+            slept.append(seconds)
+            self.run_as(first, "release-review", str(self.repo))
+
+        code, _ = self.run_as(second, "take-review", str(self.repo), "--wait", "60", sleep=freeing)
+        self.assertEqual((code, slept), (0, [REVIEW_POLL]))
+        self.run_as(second, "release-review", str(self.repo))
+        self.run_as(first, "take-review", str(self.repo))
+        clock, slept = iter([0.0, 3.0, 7.0, 9.0]), []
+        code, out = self.run_as(second, "take-review", str(self.repo), "--wait", "8", sleep=slept.append, clock=lambda: next(clock))
+        self.assertEqual((code, slept), (1, [REVIEW_POLL, 1.0]), "the last sleep is cut to what is left of the delay")
+        self.assertIn("8 s", out)
+
+    def test_a65_the_turn_is_per_project_and_takes_none_of_the_places_of_the_agents(self) -> None:
+        """F-0003 A65, C07: another project's review is not held back; `agent-slots` is not reduced by the turn."""
+        other = self.home / "other"
+        (other / ".git").mkdir(parents=True)
+        first, second = self.session(), self.session()
+        self.assertEqual(self.run_as(first, "take-review", str(self.repo))[0], 0)
+        self.assertEqual(self.run_as(second, "take-review", str(other))[0], 0)
+        self.assertEqual(occupied(self.repo), 0)
+
+    def test_a65_a_wrong_call_exits_2_and_a_release_with_no_turn_exits_1(self) -> None:
+        """F-0003 A65: no project, a delay that is no number, no session to name the holder: exit 2; nothing to free: exit 1."""
+        first = self.session()
+        for args in (("take-review",), ("take-review", str(self.repo), "--wait", "soon"), ("take-review", str(self.repo), "--wait", "-1"), ("release-review",), ("review",)):
+            with self.subTest(args=args):
+                self.assertEqual(self.run_as(first, *args)[0], 2)
+        self.assertEqual(self.run_as(None, "take-review", str(self.repo))[0], 2, "CLAUDE_PID unknown, no ancestor is a session")
+        self.assertEqual(self.run_as(first, "release-review", str(self.repo))[0], 1)
+
+    def test_a65_the_session_is_claude_pid_or_else_the_nearest_ancestor_with_a_registry_entry(self) -> None:
+        """F-0003 A65: a command without CLAUDE_PID is still a session when an ancestor has an entry in `~/.claude/sessions`."""
+        parent = parent_pid(os.getpid())
+        assert parent is not None
+        os.environ.pop("CLAUDE_PID", None)
+        self.assertIsNone(session_pid())
+        entry = self.home / ".claude" / "sessions" / f"{parent}.json"
+        entry.parent.mkdir(parents=True)
+        entry.write_text("{}", encoding="utf-8")
+        self.assertEqual(session_pid(), parent)
+        os.environ["CLAUDE_PID"] = "999999999"
+        self.assertEqual(session_pid(), parent, "a CLAUDE_PID that is not alive is not a session")
+        live = self.session()
+        os.environ["CLAUDE_PID"] = str(live)
+        self.assertEqual(session_pid(), live)
+
+
+class Skill(unittest.TestCase):
+    def test_a65_the_qc_skill_takes_the_turn_before_its_state_survey_and_frees_it_at_the_end(self) -> None:
+        """F-0003 A65: the wait happens before `git rev-parse HEAD` is read, so it cannot fail the state check; the turn is freed."""
+        text = (support.PLUGIN / "skills" / "qc" / "SKILL.md").read_text(encoding="utf-8")
+        take = text.index("agent_lock.py\" take-review <projet> --wait 540")
+        self.assertLess(take, text.index("`git rev-parse HEAD`"))
+        self.assertLess(take, text.index("## Une passe ou deux"))
+        self.assertIn("release-review <projet>", text)
+        self.assertIn("le tour de\nrelecture est libéré", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
