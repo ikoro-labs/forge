@@ -30,6 +30,7 @@ gabarit `plugins/forge/templates/usine.md` donne la forme de chacune.
 | `dispatch-relaunch-cap` | `docs/agents/usine-gardes.md` | le nombre de relances d'un même ticket, un entier (0 compris), que `dispatch.py tick` compte par les commentaires de relance du ticket |
 | `agent-slots` | `docs/agents/usine-gardes.md` | le nombre de places, un entier au-dessus de 0, que `dispatch.py tick` retranche des verrous tenus |
 | `project-idle-max` | `docs/agents/usine.md` | la durée sans activité (`<n> min`, `h` ou `j`) au bout de laquelle `dispatch.py tick` signale un ticket revendiqué qu'il ne reprend pas |
+| `weekly-usage-alert` | `docs/agents/usine.md` | le seuil d'usage hebdomadaire, en pourcentage, auquel `usage_alert.py` alerte sur l'issue de suivi |
 
 ## L'identité GitHub des agents
 
@@ -773,5 +774,19 @@ autre délai ; si `gh` refuse le commentaire, aucune étiquette n'est posée et 
 **Non couvert.** Un résultat d'agent non lu n'est pas vérifié. Une poussée sur une branche sans PR ne compte pas comme une
 activité. Seul le minuteur du poste (`dispatch-tick`) fait venir l'alerte.
 
-**Essayé, pas essayé.** Sous Linux, avec un `gh` et un lancement simulés et une horloge fixée. Pas essayé : un vrai `gh`
-(dont la valeur de `updated_at` après une étiquette ou un commentaire), un vrai minuteur, Windows.
+**L'usage de la semaine (A8).** `usage_alert.py <projet> <issue de suivi>` lit, en 20 s au plus et sans appel de modèle,
+la ligne `Current week (all models): <n>% used` de `claude -p /usage`, lancé dans un dossier temporaire. `forge:feature-build`
+le lance au début du passage et après chaque fusion. Au seuil de `weekly-usage-alert`, il pose `needs-your-attention` sur
+l'issue de suivi puis le commentaire `forge (usage_alert): weekly usage {p} %, threshold {t} %. Nothing blocked.`, avec une
+marque cachée qui nomme la semaine. Moins de 7 jours après, la même semaine n'est pas redite ; seule compte la marque d'un
+propriétaire, d'un membre, d'un collaborateur ou d'`agent-login`, car un inconnu peut commenter un dépôt public.
+
+**Codes.** 0 sous le seuil ou clé absente (« sans objet (clé `weekly-usage-alert` absente) »), 1 seuil atteint, même si `gh`
+refuse l'alerte, 2 appel ou clé illisible, 3 usage non lu : `Weekly usage unread`, que le compte rendu reprend. Aucun
+code n'arrête le passage. Le tick ne lit pas l'usage.
+
+**Essayé, pas essayé.** Sous Linux, avec un `gh` et un lancement simulés, une horloge fixée et un faux `claude`. Sur Claude
+Code 2.1.332, le 2026-11-29 et sur un seul poste : cinq lectures de `claude -p /usage`, de 4,7 à 16,1 s, dont la dernière
+par la fonction de lecture du script, qui y a trouvé la ligne et la semaine. La marge sous 20 s est donc mince. Pas essayé :
+le script entier contre un vrai `gh` (dont `updated_at` et `author_association`), un vrai minuteur, une session qui suit le
+skill, Windows.

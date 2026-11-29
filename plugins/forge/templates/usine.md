@@ -736,6 +736,15 @@ après ses lancements.
 
 - `project-idle-max` : `<30 min>`
 
+Le seuil d'usage hebdomadaire du compte, un entier de 1 à 100 (un pourcentage), sur une ligne.
+`scripts/usage_alert.py <projet> <issue de suivi>`, que `forge:feature-build` lance au début du passage et après
+chaque fusion, lit la ligne « tous les modèles » de la semaine que `claude -p /usage` imprime, sans appel de
+modèle. Au seuil, il pose `needs-your-attention` et un commentaire sur l'issue de suivi, une fois par semaine, et
+ne bloque rien. Sans la clé `weekly-usage-alert`, « sans objet (clé `weekly-usage-alert` absente) » : l'usage
+n'est pas lu, aucun seuil n'est deviné.
+
+- `weekly-usage-alert` : `<80>`
+
 Les sessions voisines à consulter avant de proposer un levier (une amélioration, une optimisation, une
 suite), une par ligne. `guard_ticket_budget` refuse un ticket dont le corps porte une ligne `Lever:` sans
 ligne `Peers:` qui nomme chacune de ces sessions (un nom entier, pas un morceau de mot), ou sans ligne
