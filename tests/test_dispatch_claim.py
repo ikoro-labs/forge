@@ -305,9 +305,9 @@ class Relaunching(ClaimCase):
         self.assertIn("relance 1", out)
 
     def test_a52_the_relaunch_count_is_the_number_of_marker_comments(self) -> None:
-        """F-0003 A52, C08: one marker already, so this is relaunch 2 and the trace says attempt 3; other comments do not count."""
+        """F-0003 A52, C08: one marker already, so this is relaunch 2 (the last the cap allows) and the trace says attempt 3."""
         gh = Gh([claimed()], comments={12: [*marked(1), "a human comment about <!-- something -->"]})
-        with project(world(cap="3")) as where:
+        with project(world(cap="2")) as where:
             self.put_lock(where)
             self.tick(where, gh)
             events = self.events()
@@ -346,10 +346,11 @@ class Relaunching(ClaimCase):
                 self.assertIn(word, out)
 
     def test_a52_the_other_prs_do_not_stop_a_relaunch(self) -> None:
-        """F-0003 A52: a PR without the label, a PR that waits but cites another ticket, a merged `Refs` and a closed one."""
+        """F-0003 A52: a PR without the label, one that waits but cites another ticket, a merged `Refs`, a closed one, a closed one that waited."""
         prs = [
             pull(30, "Refs #12"), pull(31, "Closes #13", labels=(ATTENTION,)),
             pull(32, "Refs #12", merged=True, state="closed"), pull(33, "Closes #12", state="closed"),
+            pull(34, "Refs #12", labels=(ATTENTION,), state="closed"),
         ]  # fmt: skip
         with project(world(cap="3")) as where:
             self.put_lock(where)
@@ -469,8 +470,10 @@ class Spawning(unittest.TestCase):
             with mock.patch("subprocess.Popen", side_effect=[OSError("job"), mock.Mock(pid=5)]) as popen:
                 self.assertEqual(spawn(["run-agent"], Path("/x"), {}), 5)
             self.assertEqual([call.kwargs["breakaway"] for call in popen.call_args_list], [True, False])
-        with mock.patch("handoff_relay.WINDOWS", False), mock.patch("subprocess.Popen", side_effect=OSError("no")), self.assertRaises(OSError):
-            spawn(["run-agent"], Path("/x"), {})
+        with mock.patch("handoff_relay.WINDOWS", False), mock.patch("subprocess.Popen", side_effect=[OSError("no"), mock.Mock(pid=6)]) as popen:
+            with self.assertRaises(OSError):
+                spawn(["run-agent"], Path("/x"), {})
+            self.assertEqual(popen.call_count, 1, "no second try elsewhere than Windows")
 
 
 @unittest.skipIf(os.name == "nt", "the stand-in `gh` and the stand-in agent are POSIX shell scripts")
