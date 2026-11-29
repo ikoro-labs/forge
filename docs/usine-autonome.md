@@ -29,6 +29,7 @@ gabarit `plugins/forge/templates/usine.md` donne la forme de chacune.
 | `dispatch-command` | `docs/agents/usine-gardes.md` | la commande qui lance un agent, avec `{feature}`, `{ticket}` et `{name}` ; `dispatch.py tick` la lance pour chaque ticket qu'il revendique ou relance |
 | `dispatch-relaunch-cap` | `docs/agents/usine-gardes.md` | le nombre de relances d'un même ticket, un entier (0 compris), que `dispatch.py tick` compte par les commentaires de relance du ticket |
 | `agent-slots` | `docs/agents/usine-gardes.md` | le nombre de places, un entier au-dessus de 0, que `dispatch.py tick` retranche des verrous tenus |
+| `project-idle-max` | `docs/agents/usine.md` | la durée sans activité (`<n> min`, `h` ou `j`) au bout de laquelle `dispatch.py tick` signale un ticket revendiqué qu'il ne reprend pas |
 
 ## L'identité GitHub des agents
 
@@ -749,3 +750,28 @@ n'est donc jamais retiré à tort, et peut ne jamais l'être.
 lancement simulés, et des processus qui dorment pour les sessions. Pas essayé : un vrai `claude` qui lit la consigne de
 `forge:qc` et boucle sur le code 1, un vrai `gh`, Windows (`git worktree` et la reprise d'un pid), un arbre repris qui porte des
 changements, une base `origin/main` périmée.
+
+## Les alertes d'inactivité et d'usage (ikoro-labs/forge#424, A7 et A8)
+
+**Un ticket inactif (A7).** Après les lancements et les questions, le tick regarde chaque ticket `agent-claimed` qu'il ne
+reprend pas : agent vivant (`agent running`), verrou illisible (`lock unreadable`), ou aucun verrou et un assigné qui n'est
+pas `agent-login` (`no dispatcher lock`). Quand la dernière mise à jour (`updated_at`) du ticket et des PR qui le citent a au
+moins `project-idle-max`, il poste `forge-dispatch: no activity for {n} min. Not resumed: {raison}. Nothing stopped. No
+relaunch while needs-your-attention is set.` puis pose `needs-your-attention`. Il n'arrête aucun agent et ne retire ni
+l'assigné, ni l'étiquette `agent-claimed`, ni le verrou. Un agent mort sous le plafond reçoit la relance existante, et rien de
+plus.
+
+**Une fois par arrêt.** L'étiquette est l'état : un ticket qui la porte est laissé, et un agent qui meurt ensuite n'est pas
+relancé tant qu'elle est posée. La retirer compte comme une activité : un nouveau délai court. Sont aussi laissés un ticket
+qu'une PR fusionnée ferme, un ticket dont la PR ouverte porte l'étiquette, une usine en pause ou sans `agent-autonomy`. La
+session de `forge:feature-build` n'envoie ces alertes à aucun décideur.
+
+**Pannes.** Sans la clé, « sans objet (clé `project-idle-max` absente) ». Une clé répétée ou illisible : code 2, après les
+lancements. Le commentaire passe avant l'étiquette : si GitHub refuse l'étiquette, le ticket est signalé de nouveau après un
+autre délai ; si `gh` refuse le commentaire, aucune étiquette n'est posée et le tick sort en code 1.
+
+**Non couvert.** Un résultat d'agent non lu n'est pas vérifié. Une poussée sur une branche sans PR ne compte pas comme une
+activité. Seul le minuteur du poste (`dispatch-tick`) fait venir l'alerte.
+
+**Essayé, pas essayé.** Sous Linux, avec un `gh` et un lancement simulés et une horloge fixée. Pas essayé : un vrai `gh`
+(dont la valeur de `updated_at` après une étiquette ou un commentaire), un vrai minuteur, Windows.

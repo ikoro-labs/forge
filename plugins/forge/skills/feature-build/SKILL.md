@@ -153,7 +153,8 @@ passage (étape 4). Par défaut : 5 tickets, 3 coders, 6 heures et 3 000 000 jet
    comme pour un `DECIDED` de l'étape 2. `remind-human` (`RESERVED`, `DOMAIN`, `TECHNICAL`, une
    décision sans source ou irréversible) : il poste le rappel et pose `needs-your-attention`, la
    décision reste à l'humain, et tu ne la prends ni ne la contournes. Une ligne `ECHUE:` d'un ticket ou
-   d'une PR arrêté sur le budget d'une PR (commentaire `BUDGET-PR depasse`, étape 4) ne va à aucun décideur
+   d'une PR arrêté sur le budget d'une PR (commentaire `BUDGET-PR depasse`, étape 4), ou d'un ticket signalé
+   inactif par le répartiteur (commentaire `forge-dispatch: no activity`), ne va à aucun décideur
    et ne relance aucun coder : l'arrêt est à l'humain, nomme-le dans le compte rendu. Une ligne `NON DATEE` n'est pas
    traitée : nomme-la dans le compte rendu. Chaque décision par défaut et chaque rappel relance le
    délai de la question. Aucune question n'arrête le passage.
