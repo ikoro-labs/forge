@@ -303,9 +303,8 @@ class Traced(unittest.TestCase):
                 code, out = project.route(waiting(["needs-info"], 30), verdict, "--apply")
                 self.assertEqual(code, 0, out)
                 (line,) = trace_lines(project)
-                self.assertEqual((line["event"], line["item"], line["case"], line["action"]), ("question", 12, case, action))
+                self.assertEqual((line["event"], line["item"], line["case"], line["action"], line["project"]), ("question", 12, case, action, str(project.dir)))
                 self.assertTrue(line["recommendation"].startswith(("Call it", "A human merges")), line)
-                self.assertEqual(line["project"], str(project.dir))
                 self.assertNotIn("Raison et source", json.dumps(line))  # never the body of the comment
 
     def test_a61_nothing_is_traced_before_github_accepted_the_writes_or_without_apply(self) -> None:
