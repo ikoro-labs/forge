@@ -44,7 +44,9 @@ version : la montée de version est celle de la session de publication.
   agent mort est relancé après un commentaire `<!-- forge-dispatch relaunch <n> -->` ; la clé protégée
   `dispatch-relaunch-cap` est lue pour la première fois, et au plafond (ou sans la clé) le ticket reçoit
   `needs-your-attention`, comme quand sa PR ouverte le porte. La page `docs/usine-autonome.md` ne dit plus « aucun
-  répartiteur n'existe encore », et le gabarit `usine.md` ne dit plus qu'aucun script ne lit la clé.
+  répartiteur n'existe encore », et le gabarit `usine.md` ne dit plus qu'aucun script ne lit la clé. Un ticket
+  qui porte `needs-your-attention` n'est pas prêt (écart à C06), un verrou absent n'est relancé qu'avec
+  `agent-login`, et `spawn` reprend `handoff_relay.detached`.
 - Tests : `tests/test_dispatch_claim.py`, avec un `gh` simulé qui garde les tickets, un lancement simulé, puis le
   tick comme processus avec un faux `gh` et un faux agent, sous Linux. Pas essayé : un vrai agent, un vrai `gh`
   (`-X POST` et `-X DELETE` avec `-f`, l'assignation d'un compte `[bot]`) et Windows.

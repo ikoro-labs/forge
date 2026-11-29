@@ -599,7 +599,10 @@ suppose qu'il y est, et un ticket qui ne le porte pas n'est jamais prêt. Window
 
 Le tick revendique ce qu'il a sélectionné et lance un agent par ticket, sans l'attendre. Les clés sont lues comme à
 la partie a ; `dispatch-relaunch-cap` s'y ajoute (un entier, `0` compris, absent permis ; répétée ou illisible, le
-tick sort en code 2).
+tick sort en code 2), et une `dispatch-command` qu'on ne peut pas découper (un guillemet non fermé) sort aussi en
+code 2, sans rien revendiquer ni citer la commande. **Écart à C06 :** un ticket qui porte `needs-your-attention`
+n'est pas prêt, même avec `ready-for-agent` : au plafond, le ticket garde cette étiquette, et sans cet écart le
+tick suivant le reprendrait.
 
 **Trois prises, dans cet ordre.** Le verrou local (`agent_lock.claim`), l'assigné (`agent-login`, sinon le compte du
 jeton du tick), l'étiquette `agent-claimed`. Un verrou vivant ou illisible est un ticket sur lequel un autre tick
@@ -613,11 +616,12 @@ bâtit pas ne revendique rien (code 2). Le pid de l'agent est écrit sur le verr
 
 **Défaire.** Une prise qui échoue défait les précédentes en ordre inverse (étiquette, assigné, verrou), arrête le
 tick en code 1 et arrête l'agent déjà parti. Un assigné que GitHub ignore en silence compte pour un échec. Le
-défaire ne retire que ce que le tick a posé. **Un défaire qui échoue par `gh`** continue les autres étapes, libère
+défaire ne retire que ce que le tick a posé ; celui d'une relance laisse le verrou, que le tick suivant lit mort et
+compte. **Un défaire qui échoue par `gh`** continue les autres étapes, libère
 le verrou, nomme sur la sortie d'erreur ce qui reste à retirer à la main, et sort en code 1.
 
-**La relance.** Un ticket `agent-claimed` dont le verrou est mort, ou absent alors que l'assigné est le compte de
-l'agent, reçoit un commentaire `<!-- forge-dispatch relaunch <n> -->` puis un nouvel agent ; le tick compte ces
+**La relance.** Un ticket `agent-claimed` dont le verrou est mort, ou absent alors que l'assigné est `agent-login`
+(sans cette clé, un verrou absent est laissé), reçoit un commentaire `<!-- forge-dispatch relaunch <n> -->` puis un nouvel agent ; le tick compte ces
 marqueurs et ne garde aucun état. Le commentaire reste si le lancement échoue, et compte pour le plafond. Ne sont pas
 relancés : un verrou vivant ou illisible, un ticket que l'humain tient, un ticket ou une PR ouverte porteurs de
 `needs-your-attention`, un ticket qu'une PR fusionnée ferme. Les relances passent avant les nouvelles revendications.
