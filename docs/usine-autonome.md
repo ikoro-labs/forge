@@ -22,6 +22,7 @@ gabarit `plugins/forge/templates/usine.md` donne la forme de chacune.
 | `ignored-session` | `docs/agents/usine.md` | les noms de session (exact, ou préfixe fini par `*`) des agents d'un répartiteur, que `handoff_header.py sessions` ne compte pas comme sessions au travail |
 | `human-collections` | `docs/agents/usine-gardes.md` | les collections de pages (`<adresse de l'artefact> \| <collection>`) que le garde `guard_human_data` ferme aux écritures d'un agent |
 | `ticket-size-max` | `docs/agents/usine.md` | le seuil de taille d'un ticket, en lignes lisibles, que `forge:feature-design` compare à l'estimation au découpage |
+| `part-duration-max` | `docs/agents/usine.md` | la durée estimée, en minutes, au-delà de laquelle `forge:feature-build` coupe la part d'un ticket avant de lancer son coder |
 | `zones` | `docs/agents/usine.md` | les zones du projet, une par ligne, dont `forge:feature-design` et `forge:feature-build` tirent les étiquettes `zone:<zone>` d'un ticket et d'une PR |
 | `zone-command` | `docs/agents/usine.md` | la commande, avec `{path}`, qui range un fichier changé d'une PR dans une zone, que `forge:feature-build` lance par `zone_labels.py pr` |
 | `dispatch-tick` | `docs/agents/usine.md` | le délai entre deux passes du répartiteur (`<n> min`, `h` ou `j`), que la minuterie du poste lit ; `dispatch.py tick` lit qu'il est là |
@@ -474,6 +475,19 @@ tourne pas et aucune valeur n'est devinée. Un projet qui n'écrit pas la clé p
 1.25.0 (le `CHANGELOG.md` de la version qui apporte la clé le dit). Pour la garder, l'humain du projet écrit
 `- \`ticket-size-max\` : \`1000\`` dans le `usine.md` de son projet. La clé ne borne aucun pouvoir de l'agent :
 elle est libre, une PR ordinaire la change. Ce dépôt ne la déclare pas encore.
+
+## La durée d'une part : la clé `part-duration-max` (ticket #424, A4)
+
+La clé libre `part-duration-max`, une ligne de `docs/agents/usine.md` (un nombre entier de minutes au-dessus de
+0), borne la durée estimée d'une part. `forge:feature-design` écrit sur chaque ticket une ligne
+`Durée estimée : <n> min`, et `Durée estimée (partie k) : <n> min` pour chaque partie d'un ticket coupé.
+Avant la prise d'un ticket, et avant chaque coder qui livre une partie, `forge:feature-build` lance
+`ticket_budget.py duree <projet> <corps> [--partie k]` : 0, la part part ; 1, elle est estimée au-dessus de la
+clé et se coupe en parties du même ticket ; 3, la ligne manque (un ticket publié avant la clé, par exemple),
+la session l'estime et l'écrit ; 2, la clé, le corps ou la ligne ne se lit pas. C'est une règle des deux
+skills et la lecture d'une ligne : aucun hook n'empêche de lancer un coder sans l'avoir passée, et rien ne
+compare ici l'estimation à la durée réelle. Sans la clé, « sans objet (clé `part-duration-max` absente) ». Ce
+dépôt la déclare à 20.
 
 ## Les zones d'un ticket et d'une PR : les clés `zones` et `zone-command` (ticket 10, partie b)
 

@@ -216,6 +216,29 @@ Avant chaque lancement encore, relance la commande `due` de l'étape 0.9 :
 Un délai court (`10 min`) échoit entre deux coders, que la seule lecture du début du passage ne verrait
 pas ; traite chaque ligne `ECHUE:` comme à l'étape 0.9, puis lance. Sans la clé, « sans objet » : rien
 à faire, dis-le une fois dans le compte rendu.
+
+**La durée de la part**, avant la prise du ticket (en mode `--ticket`, où il est déjà pris, avant le
+lancement) et avant chaque `forge:coder` qui livre une partie, jamais pour une remise à jour ni une
+correction. Écris le corps du ticket dans un fichier, puis :
+
+```
+uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/scripts/ticket_budget.py" duree <projet> <corps> [--partie k]
+```
+
+`--partie k` dès que le ticket est coupé, `k` étant la partie que le coder livrera.
+
+- Code 0 : continue. Sortie « sans objet (clé `part-duration-max` absente) » : aucun seuil, dis-le dans
+  le compte rendu avec le nom de la clé.
+- Code 1 (`DUREE depassee`) : aucun coder ne part sur cette estimation. Coupe en parties du même ticket,
+  aucun ticket nouveau : écris dans son corps (`gh issue edit <n> --body-file`), pour chaque partie, ses
+  points entiers et sa ligne `Durée estimée (partie k) : <n> min`, au plus à la clé, dans les PR que la
+  clé `ticket-pr-cap` admet, puis relance la commande avec `--partie`. Aucune coupe ne tient ainsi :
+  aucun coder ne part, et le ticket se traite comme un `BLOCKED` du plafond de PR (plus bas).
+- Code 3 (`DUREE absente`) : estime la partie à partir du ticket et des fichiers qu'il nomme, écris sa
+  ligne dans le corps, puis relance la commande.
+- Code 2 : lis le message. Une ligne `Durée estimée` illisible ou répétée se corrige dans le corps ; une
+  clé, un fichier ou un appel illisible : arrête-toi et rends le message.
+
 Alors :
 
 1. `gh issue edit <n> --add-assignee @me --add-label agent-claimed` : le ticket est pris, et
@@ -237,8 +260,9 @@ Alors :
    clé de budget par PR. Coût : un appel par lecteur, sur le seul ticket et les fichiers qu'il
    nomme, sans diff ni rejeu ; il n'est pas encore mesuré.
 3. Lance l'agent `forge:coder` (outil Agent, `subagent_type: "forge:coder"`,
-   `isolation: worktree`, `run_in_background: true`) avec : le ticket, la feature, la base, et pour
-   une seconde partie les points de la première. Tous partent du même `origin/<base>`. Le coder
+   `isolation: worktree`, `run_in_background: true`) avec : le ticket, la feature, la base, pour un
+   ticket coupé la partie à livrer et ses points, et pour une partie suivante les points déjà livrés.
+   Tous partent du même `origin/<base>`. Le coder
    lit d'abord les cas du ticket : s'il en manque un, il rend `RESULT: BLOCKED` avec ce cas, que
    tu ajoutes au corps avant de le relancer, jamais après l'ouverture de sa PR. Écris aussi le
    plafond dans son brief, quand la clé `ticket-pr-cap` est déclarée : au plus la valeur de la clé `ticket-pr-cap`

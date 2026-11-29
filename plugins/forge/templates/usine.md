@@ -214,6 +214,18 @@ lignes de la 1.25.0 (voir le `CHANGELOG.md`). La clé ne borne aucun pouvoir de 
 
 - `ticket-size-max` : `<1000>`
 
+La durée au-delà de laquelle la part d'un ticket est coupée avant son lancement, en minutes du passage de
+`forge:coder`, un nombre entier au-dessus de 0 sur une seule ligne. `/forge:feature-design` écrit l'estimation de
+chaque ticket, et de chaque partie d'un ticket coupé, sur une ligne `Durée estimée : <n> min` ou
+`Durée estimée (partie k) : <n> min` ; `/forge:feature-build` la compare à la clé
+(`ticket_budget.py duree`) avant la prise du ticket. Une part estimée au-dessus est coupée en parties du même
+ticket (`Refs #n`), jamais en tickets nouveaux ; une part égale au seuil part. La durée est une estimation :
+rien ne mesure ici la durée réelle. Sans la clé `part-duration-max`, « sans objet (clé `part-duration-max`
+absente) » : aucune ligne n'est exigée, aucune part n'est coupée pour sa durée, et aucune valeur par défaut
+n'est devinée. La clé ne borne aucun pouvoir de l'agent : elle est libre, dans `usine.md`.
+
+- `part-duration-max` : `<20>`
+
 Les zones du projet, une zone par ligne : `/forge:feature-design` pose sur chaque ticket publié une étiquette
 `zone:<zone>` par zone qu'il touche, prise dans cette liste. Une zone hors de la liste est refusée, et
 l'étiquette d'une zone qui n'y est pas n'est jamais créée. La clé ne borne aucun pouvoir de l'agent : elle est

@@ -1,9 +1,17 @@
-"""Hold the tokens spent for each ticket against the `ticket-budget` key of `docs/agents/usine.md`.
+"""Hold the tokens spent for each ticket against the `ticket-budget` key, and the estimated duration of a part against `part-duration-max`.
 
     python ticket_budget.py ajouter <registre> --ticket '#n' --role <rôle> --notification <fichier>
     python ticket_budget.py controle <registre> <projet> --ticket '#n' [--depuis DATE] [--verdict TEXTE]
     python ticket_budget.py passation <registre>
     python ticket_budget.py reprendre <registre> <passation>
+    python ticket_budget.py duree <projet> <fichier> [--partie k]
+
+`duree` runs before a coder is launched. It reads the key `part-duration-max` (a whole number of
+minutes) and, in `<fichier>` (the body of the ticket), the line `Durée estimée : n min`, or with
+`--partie k` the line `Durée estimée (partie k) : n min`, a list item or not. It exits 0 when the
+estimate is at most the key, or when the key is absent ("sans objet"), 1 when it is over (the part is
+cut before it is launched), 3 when the line is missing, 2 when the call, the key, the file or the
+line cannot be read.
 
 The ledger is a text file, one `<ticket>TAB<rôle>TAB<jetons>` line per agent that ended. `ajouter`
 reads the tokens in the `subagent_tokens` of the end notification of an agent (the `<usage>` block);
@@ -35,9 +43,12 @@ import usine  # noqa: E402
 
 KEY = "ticket-budget"
 ABSENT = f"sans objet (clé `{KEY}` absente)"
+DURATION_KEY = "part-duration-max"
 USAGE = re.compile(r"subagent_tokens[\"']?\s*[:=]\s*(\d+)")
 ITEM = re.compile(r"^(#\d+)\s+(.+?)\s+(\d+)$")
 TICKET = re.compile(r"^#\d+$")
+ESTIMATE = re.compile(r"^[^\S\n]*(?:[-*][^\S\n]+)?Durée estimée(?:[^\S\n]*\(partie[^\S\n]+(\d+)\))?[^\S\n]*:(.*)$", re.MULTILINE)
+MINUTES = re.compile(r"\s*([1-9][0-9]*)\s*min\s*")
 
 
 class BudgetError(ValueError):
@@ -72,6 +83,16 @@ def budget_of(project: Path) -> int | None:
         return None
     if len(values) != 1 or not values[0].isdigit():
         raise BudgetError(f"la clé `{KEY}` est un nombre entier de jetons, sur une seule ligne")
+    return int(values[0])
+
+
+def limit_of(project: Path, key: str, unit: str) -> int | None:
+    """The whole number above zero the key holds, None when it is absent; read as the scripts read the configuration."""
+    values = usine.read_config(None, project).get(key)
+    if not values:
+        return None
+    if len(values) != 1 or not re.fullmatch(r"[1-9][0-9]*", values[0]):
+        raise BudgetError(f"la clé `{key}` est un nombre entier de {unit} au-dessus de 0, sur une seule ligne")
     return int(values[0])
 
 
@@ -143,6 +164,37 @@ def cmd_reprendre(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_duree(args: argparse.Namespace) -> int:
+    maximum = limit_of(args.projet, DURATION_KEY, "minutes")
+    if maximum is None:
+        print(f"DUREE sans objet (clé `{DURATION_KEY}` absente) : aucun seuil")
+        return 0
+    wanted = None if args.partie is None else str(args.partie)
+    name = "" if wanted is None else f"partie {wanted} "
+    line = "Durée estimée" + ("" if wanted is None else f" (partie {wanted})")
+    values = [found.group(2) for found in ESTIMATE.finditer(args.fichier.read_text(encoding="utf-8")) if found.group(1) == wanted]
+    if not values:
+        print(f"DUREE absente : écris la ligne `{line} : <n> min`")
+        return 3
+    if len(values) > 1:
+        raise BudgetError(f"`{line}` : une seule ligne attendue, {len(values)} lignes")
+    minutes = MINUTES.fullmatch(values[0])
+    if minutes is None:
+        raise BudgetError(f"`{line} :{values[0]}` ne se lit pas : un nombre de minutes au-dessus de 0, suivi de `min`")
+    estimate = int(minutes.group(1))
+    if estimate > maximum:
+        print(f"DUREE depassee {name}estimee={estimate} max={maximum} : à couper avant de lancer")
+        return 1
+    print(f"DUREE ok {name}estimee={estimate} max={maximum}")
+    return 0
+
+
+def _part(text: str) -> int:
+    if not re.fullmatch(r"[1-9][0-9]*", text):
+        raise argparse.ArgumentTypeError(f"`{text}` n'est pas un numéro de partie (1, 2, ...)")
+    return int(text)
+
+
 def _date(text: str) -> datetime:
     try:
         return token_audit.parse_time(text)
@@ -173,6 +225,11 @@ def main(argv: list[str] | None = None) -> int:
     back.add_argument("registre", type=Path)
     back.add_argument("passation", type=Path)
     back.set_defaults(run=cmd_reprendre)
+    length = sub.add_parser("duree")
+    length.add_argument("projet", type=Path)
+    length.add_argument("fichier", type=Path)
+    length.add_argument("--partie", type=_part)
+    length.set_defaults(run=cmd_duree)
     args = parser.parse_args(argv)
     try:
         return args.run(args)
