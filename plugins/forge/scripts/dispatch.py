@@ -103,6 +103,8 @@ DECIDERS = ("staff-engineer", "product-owner")
 CLAIMED = "agent-claimed"
 WORKTREE_PREFIX = "forge-dispatch-"  # the agent's name and its worktree's: outside `agent-*`, which the cleanup of finished agents owns
 ZONE_LABEL = "zone:"
+# Given to every run of `dispatch-command`: how long `claude -p` stays idle, after its last turn, waiting for background work.
+BACKGROUND_CEILING = {"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "7200000"}  # two hours; without it, 10 minutes
 GIT_TIMEOUT = 60
 ATTENTION = "needs-your-attention"
 ISSUES = "repos/{owner}/{repo}/issues"
@@ -530,7 +532,7 @@ class Dispatcher:
         if argv is None:
             return False
         try:
-            env = self.environment(ticket)
+            env = {**self.environment(ticket), **BACKGROUND_CEILING}
             agent_lock.claim(self.root, ticket, os.getpid(), name, zones_of(item), str(folder))
         except agent_lock.LockHeld as held:
             print(f"CLAIM: #{number} laissé : {held}")
