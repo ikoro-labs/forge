@@ -153,6 +153,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import NamedTuple
 
+from agent_identity import LOGIN_KEY, TOKEN_KEY
 from agent_identity import mcp_refusal as mcp_identity_refusal
 from agent_identity import write_refusal as identity_refusal
 from budget import KEY as BUDGET_KEY
@@ -1438,6 +1439,73 @@ def protected_refusal(protected: Iterable[str], changed: PrFiles, target: Target
                     f" `{PROTECTED_KEY}` : la fusion revient à l'humain, à lister en fin de compte rendu"
                 )
     return None
+
+
+# The merge grant: a verified click, written as a commit status, lifts the `protected-path` refusal of
+# one merge. Everything that decides whether a click can count is here, in a guard the agents cannot
+# change alone; `scripts/merge_grant.py` reads it too, so the two never disagree.
+GRANT_KEY = "merge-grant"
+HUMAN_KEY = "human-collections"
+GRANT_PLACEHOLDERS = ("{pr}", "{sha}")
+
+
+class GrantKeys(NamedTuple):
+    """What a project that asks for the merge grant declares, as `origin/main` holds it."""
+
+    context: str  # the context of the commit status
+    command: str  # the click command, with `{pr}` and `{sha}`
+    login: str  # the account that posts the status: the `agent-login` key
+    token_command: str  # the command that prints the token of that account
+
+
+def grant_keys(directory: Path | str) -> GrantKeys | str | None:
+    """The keys of the merge grant, why no click can be proven, or None: no `merge-grant` line.
+
+    Read in `docs/agents/usine-gardes.md` as `refs/remotes/origin/main` holds it and nowhere else:
+    never the working tree, and never `usine.md`, even while the guard file is absent. A click proves
+    something only when the agents cannot write it (`human-collections`, the guard of the human's
+    page) nor hold the human's token (`agent-token-command` and `agent-login`).
+    """
+    shown = on_main(directory, GUARD_PATH)
+    if shown.text is None:
+        try:
+            working = (Path(directory) / CONFIG_PATH).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            working = ""
+        if shown.why is None and GRANT_KEY not in parse_usine(working):
+            return None
+        why = shown.why or "le fichier y est absent"
+        return (
+            f"la clé `{GRANT_KEY}` ne compte que dans {GUARD_PATH.as_posix()} lu sur origin/main,"
+            f" illisible ici ({why})"
+        )
+    config = parse_usine(shown.text)
+    lines = config.get(GRANT_KEY, [])
+    if not lines:
+        return None
+    parts = split_value(lines[0], 2)
+    if len(lines) != 1 or parts is None or not all(mark in parts[1] for mark in GRANT_PLACEHOLDERS):
+        shown_lines = ", ".join(f"- `{GRANT_KEY}` : `{value}`" for value in lines)
+        return (
+            f"la clé `{GRANT_KEY}` tient une ligne `<contexte> | <commande>`, la commande portant"
+            f" `{{pr}}` et `{{sha}}` : {shown_lines}"
+        )
+
+    def one(key: str) -> str | None:
+        values = config.get(key, [])
+        return values[0] if len(values) == 1 and values[0] else None
+
+    if not any(config.get(HUMAN_KEY, [])):
+        return f"le clic ne peut pas être prouvé sans la clé `{HUMAN_KEY}`"
+    login, token_command = one(LOGIN_KEY), one(TOKEN_KEY)
+    for key, value in ((TOKEN_KEY, token_command), (LOGIN_KEY, login)):
+        if value is None:
+            lacking = "absente" if not config.get(key) else "qui ne tient pas une seule ligne"
+            return (
+                "le clic ne peut pas être prouvé tant que les agents tiennent le jeton de l'humain"
+                f" (clé `{key}` {lacking})"
+            )
+    return GrantKeys(parts[0], parts[1], str(login), str(token_command))
 
 
 # The files of the infra guard: `guard_infra.py`, its tests (which also prove this refusal), this

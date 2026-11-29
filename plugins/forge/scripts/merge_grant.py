@@ -11,10 +11,9 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
 
-from usine import load_checked  # noqa: E402  les hooks viennent d'être mis sur le chemin d'import
+import guard_git  # noqa: E402  les hooks viennent d'être mis sur le chemin d'import
 from utf8_stdio import use_utf8  # noqa: E402
 
-KEY = "merge-grant"
 SANS_OBJET = "sans objet"
 NOT_RUN = "NOT RUN"
 USAGE = "usage: merge_grant.py <projet> <pr>\n"
@@ -31,9 +30,11 @@ class Outcome(NamedTuple):
 
 
 def grant(project: Path, pr: str) -> Outcome:
-    loaded = load_checked(project)
-    if not loaded.config.get(KEY):
-        return Outcome(SANS_OBJET, f"(clé `{KEY}` absente)")
+    keys = guard_git.grant_keys(project)
+    if keys is None:
+        return Outcome(SANS_OBJET, f"(clé `{guard_git.GRANT_KEY}` absente)")
+    if isinstance(keys, str):
+        return Outcome(NOT_RUN, f": {keys}")
     return Outcome(NOT_RUN, ": la preuve du clic n'est pas encore lue")
 
 

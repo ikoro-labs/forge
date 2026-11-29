@@ -39,7 +39,7 @@ SENSITIVE_KEYS: frozenset[str] = frozenset(
         "protected-path", "readonly-agent", "readonly-command", "run-budget", "run-limits",
         "slo", "ticket-budget", "ticket-pr-cap", "ticket-pr-cap-exempt", "ticket-pr-cap-small",
         "ticket-pr-cap-since",
-        "dispatch-command", "dispatch-relaunch-cap", "agent-slots",
+        "dispatch-command", "dispatch-relaunch-cap", "agent-slots", "merge-grant",
         "validation-owner", "validation-reviewer",
     }
 )  # fmt: skip
