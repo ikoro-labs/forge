@@ -29,6 +29,26 @@ version : la montée de version est celle de la session de publication.
 - Tests : `tests/test_dispatch_tick.py`, `tests/test_dispatch_trace.py` et `tests/test_agent_lock_slots.py` ;
   le tick a été essayé avec un `gh` simulé, puis comme processus avec un faux `gh`, sous Linux. Le champ
   `issue_dependencies_summary` d'une liste de l'API REST n'a pas été relevé sur un vrai dépôt.
+- Scripts : `dispatch.py tick` (F-0003, ticket 8, partie b) revendique et lance. Pour chaque ticket qu'il prend, il
+  pose trois prises dans cet ordre, le verrou local (`agent_lock.claim`, `O_CREAT | O_EXCL`), l'assigné
+  (`agent-login`, sinon le compte du jeton) et l'étiquette `agent-claimed`, lance `dispatch-command` sans attendre
+  l'agent (avec l'environnement de l'App quand `agent-login` ou `agent-token-command` est déclarée), écrit le pid de
+  l'agent sur le verrou (`agent_lock.attach`) et une ligne de trace `claim`. Une prise qui échoue défait les
+  précédentes en ordre inverse et arrête le tick en code 1 ; un défaire qui échoue par `gh` nomme ce qui reste.
+  Un agent mort (verrou mort, ou absent alors que l'assigné est le compte de l'agent) est relancé depuis sa branche
+  et sa PR après un commentaire `<!-- forge-dispatch relaunch <n> -->` ; la clé protégée `dispatch-relaunch-cap` est
+  lue pour la première fois, et au plafond (ou sans la clé) le ticket reçoit `needs-your-attention`. Un ticket dont
+  la PR ouverte porte `needs-your-attention` n'est pas relancé. La reprise d'un verrou mort passe par un verrou de
+  reprise et n'enlève le fichier que s'il est encore, octet pour octet, le verrou mort lu : deux ticks qui l'ont lu
+  ne s'écartent pas l'un l'autre. La page `docs/usine-autonome.md` ne dit plus « aucun répartiteur n'existe
+  encore », et le gabarit `usine.md` ne dit plus qu'aucun script ne lit `dispatch-relaunch-cap`.
+- Tests : `tests/test_dispatch_claim.py` et `tests/test_agent_lock_claim.py`. Essayé avec un `gh` simulé qui garde les
+  tickets en mémoire et un lancement simulé, puis comme processus avec un faux `gh` et un faux agent, sous Linux.
+  Pas essayé : un vrai agent, un vrai `gh` (la forme des appels `gh api -X POST` et `-X DELETE` avec `-f`, le refus
+  possible d'assigner un compte `[bot]`) et Windows.
+- Resté dehors : l'arbre de travail de l'agent (ticket 9), les zones (ticket 10) et les questions échues (partie c).
+  La fenêtre entre le lancement et `attach`, si le tick est tué à ce moment, n'est pas fermée : l'agent tourne alors
+  sous le pid mort du tick, et le tick suivant en lance un second.
 - Skills : `forge:feature-design` lit le seuil de coupe dans `ticket-size-max`, écrit sur chaque ticket publié
   et sur chaque partie la ligne `Taille estimée : <n> lignes lisibles`, et coupe en parties du même ticket
   (`Refs #n`), jamais en tickets nouveaux. Sans la clé, la taille est estimée et écrite, et la coupe est « sans
