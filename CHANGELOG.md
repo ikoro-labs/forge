@@ -13,7 +13,8 @@ porte son nom (`ikoro-labs/forge#7`).
 
 La clé libre `ticket-size-max` remplace le seuil de 1 000 lignes écrit en dur dans `forge:feature-design`
 (F-0003, ticket 10, partie a), et deux clés libres, `zones` et `zone-command`, rangent le travail par zone
-(partie b). Pas de nouvelle version : la montée de version est celle de la session de publication.
+(partie b), puis `ticket_graph.py check` relève les chaînes de plus de 3 tickets (partie c). Pas de nouvelle
+version : la montée de version est celle de la session de publication.
 
 - Skills : `forge:feature-design` lit le seuil de coupe dans `ticket-size-max`, écrit sur chaque ticket publié
   et sur chaque partie la ligne `Taille estimée : <n> lignes lisibles`, et coupe en parties du même ticket
@@ -35,6 +36,16 @@ La clé libre `ticket-size-max` remplace le seuil de 1 000 lignes écrit en dur 
   (0 : chaque fichier lu). La première version du script refusait l'appel entier (code 1 ou 2, aucune étiquette) :
   c'est corrigé ici, aucun projet ne déclarait encore les clés. `ticket` garde son refus entier d'une zone hors de la
   liste.
+- Scripts : `ticket_graph.py check` (F-0003, ticket 10, partie c) mesure les chaînes du graphe `blocked_by` entre
+  les tickets donnés. Un chemin de plus de 3 tickets (seuil écrit dans le script, aucune clé) est une ligne
+  `CHAIN #a > #b > #c > #d`, et la sortie est 1 tant que le design ne porte pas, pour chaque chaîne listée, la
+  ligne `Chaîne justifiée : #a > #b > #c > #d | <raison>` qui la nomme avec une raison non vide ; le design est le
+  fichier de la nouvelle option `--design`, sans valeur par défaut. Un cycle est une ligne `CYCLE` et la sortie 1 ;
+  une chaîne de 3 tickets n'imprime rien. Les sorties de `check` sans chaîne sont celles d'avant.
+- Skills : `forge:feature-design` passe le design à `check`, dit quoi faire sur une ligne `CHAIN` (recouper ou
+  justifier) et le gabarit du design porte la ligne `Chaîne justifiée` (section 7).
+- Tests : `tests/test_ticket_chains.py` et `tests/test_ticket_chains_docs.py` ; `check` a été essayé avec un `gh`
+  simulé sous Linux, aucun vrai dépôt n'a été lu, et Windows n'est pas lancé par la CI.
 - Tests : `tests/test_ticket_size_max.py` ; le test de `forge:feature-design` de la PR ikoro-labs/forge#384 lit la clé
   et non plus 1 000 lignes. `tests/test_ticket_zones.py` et `tests/test_zone_label_unread.py` pour les zones. Les
   zones ont été essayées sous Linux avec un `gh` simulé et une vraie commande ; Windows n'est pas lancé par la CI,
