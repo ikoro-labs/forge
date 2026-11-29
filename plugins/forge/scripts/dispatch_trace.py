@@ -25,6 +25,7 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "tick": ("ready", "free", "launched", "reason"),
     "claim": ("ticket", "attempt"),
     "relaunch": ("ticket", "attempt"),
+    "end": ("ticket", "attempt", "code", "seconds"),
     "cap": ("ticket", "attempt"),
     "question": ("item", "case", "recommendation", "action"),
     "merge-grant": ("pr", "sha", "outcome"),

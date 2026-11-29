@@ -61,11 +61,12 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
@@ -85,8 +86,17 @@ import question_delay  # noqa: E402  its reader of a delay, and of the list of i
 import sla  # noqa: E402  the order of the queue
 import usine  # noqa: E402  the reader of the keys
 
+
+class Run(NamedTuple):
+    """A run of `dispatch-command`: what its end line names, and the project its lock is under."""
+
+    project: Path
+    ticket: int
+    attempt: int
+
+
 Runner = Callable[[list[str], Path], str]
-Launcher = Callable[[list[str], Path, Mapping[str, str]], int]
+Launcher = Callable[[list[str], Path, Mapping[str, str], Run | None], int]
 Stopper = Callable[[int], None]
 Executor = Callable[[list[str], Path, Mapping[str, str]], tuple[int, str]]
 
@@ -236,15 +246,56 @@ def finish(project: Path, reason: str) -> int:
     return DONE
 
 
-def spawn(argv: list[str], cwd: Path, env: Mapping[str, str]) -> int:
-    """Start the agent apart from the tick, with no input and no output of its own, and answer its pid at once."""
+def apart(argv: list[str], cwd: Path | None, env: Mapping[str, str], **streams: Any) -> subprocess.Popen[bytes]:
+    """Start `argv` apart from this process, with the options of the relay; `streams` replaces its null ones."""
     try:
-        process = subprocess.Popen(argv, cwd=cwd, env=dict(env), **handoff_relay.detached())  # noqa: S603 - a protected key
+        return subprocess.Popen(argv, cwd=cwd, env=dict(env), **{**handoff_relay.detached(), **streams})  # noqa: S603 - a protected key
     except OSError:
         if not handoff_relay.WINDOWS:
             raise
-        process = subprocess.Popen(argv, cwd=cwd, env=dict(env), **handoff_relay.detached(breakaway=False))  # noqa: S603
-    return process.pid
+        return subprocess.Popen(argv, cwd=cwd, env=dict(env), **{**handoff_relay.detached(breakaway=False), **streams})  # noqa: S603
+
+
+def spawn(argv: list[str], cwd: Path, env: Mapping[str, str], run: Run | None = None) -> int:
+    """Start the agent apart from the tick, with no input and no output of its own, and answer its pid at once.
+
+    A `run` of `dispatch-command` goes through `dispatch.py run` (`watch`), a process in between that starts the
+    command, says its pid, waits for it and traces its end: the pid answered is the command's own. `OSError` when
+    the command, or the process in between, cannot start.
+    """
+    if run is None:
+        return apart(argv, cwd, env).pid
+    between = [sys.executable, str(Path(__file__).resolve()), "run", str(run.project), str(run.ticket), str(run.attempt), json.dumps(argv)]
+    process = apart(between, cwd, env, stdout=subprocess.PIPE)
+    assert process.stdout is not None
+    with process.stdout:
+        said = process.stdout.readline().decode("utf-8", "replace").strip()
+    if not said.isdecimal():
+        raise OSError(said or "le lanceur n'a rendu aucun pid")
+    return int(said)
+
+
+def watch(project: Path, number: int, attempt: int, argv: list[str], sleep: Callable[[float], None] = time.sleep) -> int:
+    """`dispatch.py run`: start `argv` in the current folder, say its pid, wait for its end, then trace that end.
+
+    The command is reaped only once the lock names it (or after the polls of `holds`): the tick reads its start
+    time to write it on the lock, which a command that ends at once would otherwise no longer have. Its output
+    goes to a file, not a pipe, so that a process it leaves behind cannot make the wait last.
+    """
+    root = Path(handoff_header.main_checkout_path(project))
+    with tempfile.TemporaryFile() as printed:
+        began = time.monotonic()
+        try:
+            process = apart(argv, None, os.environ, stdout=printed)
+        except OSError as error:
+            print(error, flush=True)  # the tick reads it, and undoes the claim
+            return GH_FAILED
+        with contextlib.suppress(OSError):  # a tick that is gone has closed its end
+            print(process.pid, flush=True)
+        holds(root, str(number), sleep, process.pid)
+        code = process.wait()
+        dispatch_trace.write("end", project, ticket=number, attempt=attempt, code=code, seconds=round(time.monotonic() - began))
+    return DONE
 
 
 def terminate(pid: int) -> None:
@@ -332,10 +383,10 @@ def verdict_of(code: int, printed: str) -> tuple[str | None, str]:
     return None, result
 
 
-def holds(root: Path, key: str, sleep: Callable[[float], None]) -> bool:
-    """True once the lock `key` names this process (the tick writes the runner's pid after the launch); else it is another's."""
+def holds(root: Path, key: str, sleep: Callable[[float], None], pid: int | None = None) -> bool:
+    """True once the lock `key` names `pid`, this process by default (the tick writes the pid after the launch); else it is another's."""
     for _ in range(OWN_POLLS):
-        if agent_lock.own(root, key, {os.getpid()})[0]:
+        if agent_lock.own(root, key, {pid or os.getpid()})[0]:
             return True
         sleep(OWN_PAUSE)
     return False
@@ -541,6 +592,7 @@ class Dispatcher:
             raise Failure(f"revendication de #{number} impossible : {error}", None) from error
         done: list[tuple[str, Callable[[], str]]] = []
         pid: int | None = None
+        attempt = (relaunch or 0) + 1
         try:
             if self.make_worktree(folder):
                 done.append(("l'arbre de travail", lambda: self.git("worktree", "remove", str(folder))))
@@ -555,7 +607,7 @@ class Dispatcher:
             else:
                 text = f"{MARKER.format(relaunch)}\nforge-dispatch: the agent of this ticket died; relaunch {relaunch}, from its branch and its PR."
                 self.write("POST", f"{number}/comments", f"body={text}")
-            pid = self.launch(argv, folder, env)
+            pid = self.launch(argv, folder, env, Run(self.project.absolute(), number, attempt))
             started = handoff_header.process_start(pid)
             if not started:
                 raise OSError(f"le pid {pid} a déjà disparu, sans heure de départ")
@@ -566,7 +618,7 @@ class Dispatcher:
             self.undo(ticket, done, keep_lock=relaunch is not None)
             reason = "gh" if isinstance(error, (RuntimeError, ValueError)) else None
             raise Failure(f"revendication de #{number} défaite : {error}", reason) from error
-        dispatch_trace.write("relaunch" if relaunch else "claim", self.project, ticket=number, attempt=(relaunch or 0) + 1)
+        dispatch_trace.write("relaunch" if relaunch else "claim", self.project, ticket=number, attempt=attempt)
         print(f"LANCÉ: #{number} ({'relance ' + str(relaunch) if relaunch else 'revendication'}, pid {pid})")
         self.started.append(number)
         return True
@@ -758,7 +810,7 @@ class Dispatcher:
             raise Failure(f"verrou de la question #{number} impossible : {error}", None) from error
         pid: int | None = None
         try:
-            pid = self.launch([sys.executable, str(Path(__file__).resolve()), "question", str(self.root), str(number), decider], self.root, env)
+            pid = self.launch([sys.executable, str(Path(__file__).resolve()), "question", str(self.root), str(number), decider], self.root, env, None)
             started = handoff_header.process_start(pid)
             if not started:
                 raise OSError(f"le pid {pid} a déjà disparu, sans heure de départ")
@@ -886,7 +938,14 @@ def main(
     asking.add_argument("projet", type=Path)
     asking.add_argument("ticket", type=int)
     asking.add_argument("decider", choices=DECIDERS)
+    running = commands.add_parser("run", help="the process between the tick and a run of `dispatch-command`: wait for it, trace its end")
+    running.add_argument("projet", type=Path)
+    running.add_argument("ticket", type=int)
+    running.add_argument("attempt", type=int)
+    running.add_argument("agent", type=json.loads, help="the filled command, a JSON list")
     args = parser.parse_args(argv)
+    if args.command == "run":
+        return watch(args.projet, args.ticket, args.attempt, args.agent)
     if args.command == "question":
         return answer(args.projet, args.ticket, args.decider, run or factory_slo.run_command, execute or run_decider)
     return tick(args.projet, run or factory_slo.run_command, launch or spawn, stop or terminate)
