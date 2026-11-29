@@ -45,6 +45,15 @@ le choix de ce dépôt, que le ticket ne fixait pas.
 - `run-limits` : `2000 | 300`
 - `run-budget` : `4096 | 12 | 2 | 300`
 
+## Horloge d'un sous-agent
+
+`guard_agent_clock` (ticket #424, A5) alerte chaque sous-agent à 20 min et refuse ses outils à partir de
+45 min, commit et push compris ; la session principale n'en a pas. Les deux chiffres sont ceux du ticket.
+La clé n'agit qu'une fois l'épingle montée à une version qui la lit ; avant, la version épinglée signale la
+ligne comme ignorée.
+
+- `agent-clock` : `20 | 45`
+
 ## Plafond de PR par ticket
 
 Un ticket tient en six PR au plus, ouvertes ou fusionnées (ticket #314, demandé par l'humain ; trois
