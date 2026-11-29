@@ -1164,7 +1164,9 @@ et `SendMessage`.
   lance un coder neuf sur la même partie, depuis la branche poussée, et au second arrêt pose
   `needs-your-attention`. Un juge arrêté ne rend aucun verdict : `forge:qc` le relance une fois, sans
   consommer de tour, et pose la même étiquette au second arrêt.
-- **L'état** est dans `$CLAUDE_PLUGIN_DATA/agent-clock/`, un fichier par agent, que rien ne purge.
+- **L'état** est dans `$CLAUDE_PLUGIN_DATA/agent-clock/` : par agent, un fichier de départ nommé par
+  l'empreinte SHA-256 de son `agent_id` et, à l'alerte, un second fichier à côté, `<empreinte>.alerted`,
+  retiré quand l'horloge repart. Rien ne purge ce dossier.
 - **Échec fermé** : une valeur illisible, un état illisible ou impossible à écrire, un événement illisible ou
   une panne du script refusent l'appel. La panne du script refuse aussi les appels de la session principale :
   la commande de `hooks.json` finit par `|| exit 2`. Quand git ne sait pas lire `origin/main`, le

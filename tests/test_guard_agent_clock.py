@@ -260,6 +260,27 @@ class FailsClosed(AgentClock):
                     self.assertRefused(agent.send(0, raw), "could not read the event")
 
 
+class TheStateOfTheClock(unittest.TestCase):
+    def test_f0003_a5_the_installation_page_names_both_files_an_alerted_agent_keeps(self) -> None:
+        """F-0003 A5: a start per agent, a marker beside it from the alert until the clock starts again."""
+        with clock() as agent:
+            assert agent.data is not None  # noqa: S101 - narrows the type, `clock` always gives a folder
+            folder = agent.data / "agent-clock"
+            agent.play(0)
+            self.assertEqual(sorted(file.suffix for file in folder.iterdir()), [""])
+            agent.play(20)
+            self.assertEqual(sorted(file.suffix for file in folder.iterdir()), ["", ".alerted"])
+            agent.play(21, hook_event_name="SubagentStart", tool_name=None)
+            self.assertEqual(sorted(file.suffix for file in folder.iterdir()), [""])
+        page = " ".join((support.REPO_ROOT / "docs" / "installation.md").read_text(encoding="utf-8").split())
+        for phrase in (
+            "par agent, un fichier de départ",
+            "à l'alerte, un second fichier à côté, `<empreinte>.alerted`, retiré quand l'horloge repart",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, page)
+
+
 def skill(name: str, start: str, end: str) -> str:
     """The text of the skill `name` from `start` to `end`, on one line."""
     text = (support.PLUGIN / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
