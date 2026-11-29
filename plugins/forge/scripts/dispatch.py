@@ -50,6 +50,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -472,8 +473,38 @@ class Dispatcher:
         if (path / ".git").is_file():
             return False
         self.git("worktree", "prune")  # a registered tree whose folder is gone would refuse the new one
-        self.git("worktree", "add", "--detach", str(path), usine.MAIN_REF)
+        before = sorted(path.iterdir()) if path.is_dir() else None  # what was there: the undo removes nothing else
+        try:
+            self.git("worktree", "add", "--detach", str(path), usine.MAIN_REF)
+        except OSError:
+            self.discard(path, before)
+            raise
         return True
+
+    def discard(self, path: Path, before: list[Path] | None) -> None:
+        """Remove what a failed `git worktree add` left: its registration (even a `locked` one, "initializing") and its files.
+
+        A call killed at its delay can leave a folder with a `.git` file, which no later launch would tell from a tree
+        an agent worked in. A folder that was there before the call stays, with what it held (`before`)
+        and nothing the call wrote. Best effort: the failure being raised is the one that matters.
+        """
+        for entry in (self.root / ".git" / "worktrees").glob("*"):
+            try:
+                target = (entry / "gitdir").read_text(encoding="utf-8").strip()
+            except OSError:
+                target = ""  # killed before git wrote it: only the name tells whose it is
+            if (os.path.realpath(target) == os.path.realpath(path / ".git")) if target else entry.name == path.name:
+                shutil.rmtree(entry, ignore_errors=True)
+        if before is None:
+            shutil.rmtree(path, ignore_errors=True)
+            return
+        for child in path.iterdir() if path.is_dir() else ():
+            if child in before:
+                continue
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child, ignore_errors=True)
+            else:
+                child.unlink(missing_ok=True)
 
     def start(self, number: int, item: dict, relaunch: int | None) -> bool:
         """Claim ticket `number`, or relaunch it (`relaunch` is the number of this relaunch), and start its agent.

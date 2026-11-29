@@ -145,6 +145,52 @@ class Worktrees(Base):
             self.assertEqual((gh.assignees(12), gh.labels(12)), ([], ["ready-for-agent"]), "the gh steps were undone")
             self.assertFalse(self.lock_file(where, 12).exists())
 
+    def test_a63_a_git_that_dies_after_it_made_the_tree_leaves_neither_folder_nor_registration(self) -> None:
+        """F-0003 A63, A46 (Q9): `git worktree add` killed at its delay after the folder, its `.git` file and a `locked` entry exist: all go, so the next launch makes a clean tree."""
+        real = subprocess.run
+
+        def killed(argv: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess:
+            done = real(argv, *args, **kwargs)  # type: ignore[call-overload]  # a pass-through of the caller's own arguments
+            if argv[1:3] == ["worktree", "add"]:
+                real(["git", "worktree", "lock", "--reason", "initializing", argv[-2]], cwd=kwargs["cwd"], check=True, capture_output=True)  # type: ignore[call-overload]
+                raise subprocess.TimeoutExpired(argv, 60)
+            return done
+
+        with project(world()) as where:
+            root = Path(os.path.realpath(where))
+            with mock.patch("dispatch.subprocess.run", side_effect=killed):
+                code, out, err, _ = self.tick(where, Gh([ticket(12)]))
+            self.assertEqual(code, 1, out)
+            self.assertFalse((root / ".claude" / "worktrees" / "forge-dispatch-12").exists())
+            self.assertEqual(list((root / ".git" / "worktrees").glob("*")) if (root / ".git" / "worktrees").exists() else [], [])
+            self.assertEqual(self.trees(where), [str(root)])
+            self.launch = Probing(pid=self.agent_pid())
+            code, out, err, _ = self.tick(where, Gh([ticket(12)]))
+            self.assertEqual((code, selected(out)), (0, [12]), err)
+
+    def test_a63_a_folder_that_was_there_before_is_never_removed_by_the_undo_of_a_failed_add(self) -> None:
+        """F-0003 A63 (Q9): an empty folder in the way keeps standing, emptied of what the failed call wrote; one with a file in it is untouched."""
+        real = subprocess.run
+
+        def killed(argv: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess:
+            done = real(argv, *args, **kwargs)  # type: ignore[call-overload]  # a pass-through of the caller's own arguments
+            if argv[1:3] == ["worktree", "add"]:
+                raise subprocess.TimeoutExpired(argv, 60)
+            return done
+
+        with project(world()) as where:
+            root = Path(os.path.realpath(where))
+            folder = root / ".claude" / "worktrees" / "forge-dispatch-12"
+            folder.mkdir(parents=True)
+            with mock.patch("dispatch.subprocess.run", side_effect=killed):
+                self.tick(where, Gh([ticket(12)]))
+            self.assertTrue(folder.is_dir())
+            self.assertEqual(list(folder.iterdir()), [], "what the failed call wrote in it is gone")
+            self.assertEqual(self.trees(where), [str(root)])
+            (folder / "mine.txt").write_text("x", encoding="utf-8")
+            self.tick(where, Gh([ticket(12)]))
+            self.assertEqual([path.name for path in folder.iterdir()], ["mine.txt"])
+
     def test_a63_a_worktree_that_git_cannot_make_is_a_failed_claim_before_any_gh_write(self) -> None:
         """F-0003 A63, A46: a folder in the way, no tree, no assignee, no label, no launch, the lock released, code 1."""
         with project(world()) as where:
