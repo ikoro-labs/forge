@@ -45,6 +45,8 @@ class Lock(NamedTuple):
     pid: int
     start: str
     name: str
+    zones: tuple[str, ...] = ()
+    worktree: str = ""
 
     @property
     def alive(self) -> bool:
@@ -63,9 +65,11 @@ def parse(raw: bytes) -> Lock | None:
     """The lock that `raw` holds, None when it cannot be read."""
     try:
         fields = json.loads(raw.decode("utf-8"))
+        zones = fields.get("zones")
         return Lock(
             str(fields["ticket"]), int(fields["pid"]), str(fields.get("start") or ""), str(fields.get("name") or ""),
-        )
+            tuple(str(zone) for zone in zones) if isinstance(zones, list) else (), str(fields.get("worktree") or ""),
+        )  # fmt: skip
     except (ValueError, KeyError, TypeError):
         return None
 
@@ -86,6 +90,14 @@ def held(project: Path) -> list[Lock]:
         if lock is not None and lock.alive:
             found.append(lock)
     return found
+
+
+def zones_held(project: Path) -> set[str]:
+    """The zones the live locks of `project` hold (F-0003 C07): the `zones` of each readable lock whose process is alive.
+
+    A lock that cannot be read names no zone, as it names no pid for `held`: it holds a place (`occupied`), not a zone.
+    """
+    return {zone for lock in held(project) for zone in lock.zones}
 
 
 def occupied(project: Path) -> int:

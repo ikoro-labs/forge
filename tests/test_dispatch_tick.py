@@ -77,7 +77,7 @@ class Gh:
         if parts[0] == "issues" and len(parts) == 1:
             label = re.search(r"labels=([\w-]+)", path)
             wanted = label.group(1) if label else ""
-            return json.dumps([item for item in self.issues.values() if wanted in [x["name"] for x in item["labels"]]])
+            return json.dumps([item for item in self.issues.values() if wanted in [x["name"] for x in item["labels"]] and (item["state"] == "open" or "state=open" not in path)])
         number = int(parts[1])
         issue = self.issues[number]
         if len(parts) == 2:

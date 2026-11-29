@@ -87,6 +87,7 @@ NEEDS_INFO = "needs-info"
 DECIDERS = ("staff-engineer", "product-owner")
 CLAIMED = "agent-claimed"
 WORKTREE_PREFIX = "forge-dispatch-"  # the agent's name and its worktree's: outside `agent-*`, which the cleanup of finished agents owns
+ZONE_LABEL = "zone:"
 GIT_TIMEOUT = 60
 ATTENTION = "needs-your-attention"
 ISSUES = "repos/{owner}/{repo}/issues"
@@ -190,6 +191,11 @@ def ready(item: dict) -> sla.Ticket | None:
     if READY not in labels or labels & {CLAIMED, ATTENTION} or str(item.get("state", "open")).lower() != "open":
         return None
     return sla.Ticket(number, labels, opened)
+
+
+def zones_of(item: dict) -> tuple[str, ...]:
+    """The zones a ticket names by its `zone:<zone>` labels, sorted (C07); a ticket with none is held by no zone."""
+    return tuple(sorted({name[len(ZONE_LABEL):] for name in question_delay.label_names(item) if name.startswith(ZONE_LABEL) and len(name) > len(ZONE_LABEL)}))
 
 
 def pause_reason(project: Path) -> str | None:
@@ -464,16 +470,19 @@ class Dispatcher:
     def start(self, number: int, item: dict, relaunch: int | None) -> bool:
         """Claim ticket `number`, or relaunch it (`relaunch` is the number of this relaunch), and start its agent.
 
-        False when the ticket is left alone (a command that cannot be filled, a lock another tick holds). A step
-        that fails undoes the earlier ones and raises `Failure`.
+        False when the ticket is left alone (a zone a live agent holds, a command that cannot be filled, a lock
+        another tick holds). A step that fails undoes the earlier ones and raises `Failure`.
         """
+        if clash := sorted(set(zones_of(item)) & agent_lock.zones_held(self.root)):
+            print(f"ZONE: #{number} laissé : la zone `{clash[0]}` est tenue par un agent")
+            return False
         ticket, name, folder = str(number), f"{WORKTREE_PREFIX}{number}", self.worktree(number)
         argv = self.command(number, item, name)
         if argv is None:
             return False
         try:
             env = self.environment(ticket)
-            agent_lock.claim(self.root, ticket, os.getpid(), name, worktree=str(folder))
+            agent_lock.claim(self.root, ticket, os.getpid(), name, zones_of(item), str(folder))
         except agent_lock.LockHeld as held:
             print(f"CLAIM: #{number} laissé : {held}")
             return False

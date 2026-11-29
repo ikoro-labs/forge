@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 import support  # noqa: F401  (puts the plugin's hooks and scripts on the import path)
-from test_dispatch_claim import ClaimCase
+from test_dispatch_claim import ClaimCase, claimed
 from test_dispatch_tick import Gh, Launch, selected, ticket, world
 from test_usine_guard_file import git, project
 
@@ -197,6 +197,71 @@ class Sweeping(Base):
             code, out, err, _ = self.tick(where, Gh(fail_on=("issues/12",)))
             self.assertEqual(code, 1, out)
             self.assertIn("gh en échec", err)
+
+
+class Zones(Base):
+    """C07: a candidate whose `zone:` label is held by a live agent waits; a ticket with no zone is never held back."""
+
+    def hold(self, where: Path, number: int, *zones: str, live: bool = True) -> None:
+        """The lock of another agent on ticket `number` that holds `zones`."""
+        self.put_lock(where, number, live=live)
+        fields = self.lock_fields(where, number) | {"zones": list(zones)}
+        self.lock_file(where, number).write_text(json.dumps(fields), encoding="utf-8")
+
+    def test_a64_two_tickets_of_one_zone_launch_one_and_the_other_waits_until_the_zone_is_free(self) -> None:
+        """F-0003 A64: the first in the order goes and its lock holds the zone; once that lock is gone the other goes."""
+        self.launch = Probing(pid=self.agent_pid())
+        with project(world(slots="3")) as where:
+            gh = Gh([zoned(10, "hooks"), zoned(20, "hooks")])
+            code, out, err, _ = self.tick(where, gh)
+            self.assertEqual((code, selected(out)), (0, [10]), err)
+            self.assertIn("#20 laissé : la zone `hooks` est tenue par un agent", out)
+            self.assertEqual(self.lock_fields(where, 10)["zones"], ["hooks"])
+            self.assertFalse(self.lock_file(where, 20).exists())
+            _, out, _, _ = self.tick(where, gh)
+            self.assertEqual(selected(out), [], "the agent of #10 still runs: the zone stays held")
+            self.lock_file(where, 10).unlink()  # the agent of #10 finished and released its lock
+            gh.issues[10]["state"] = "closed"
+            _, out, _, _ = self.tick(where, gh)
+            self.assertEqual(selected(out), [20])
+
+    def test_c07_a_skipped_candidate_takes_no_place_and_a_ticket_without_a_zone_is_never_held_back(self) -> None:
+        """F-0003 C07, A64: one place, a zone held elsewhere: the next candidate (no zone, or another zone) takes the place."""
+        for rest in (ticket(30), zoned(30, "docs")):
+            with self.subTest(rest=rest["labels"]), project(world(slots="2")) as where:
+                self.hold(where, 7, "hooks")
+                _, out, err, _ = self.tick(where, Gh([zoned(10, "hooks"), rest]))
+                self.assertEqual(selected(out), [30], err)
+                self.assertIn("places libres : 1,", out)
+
+    def test_c07_two_tickets_without_a_zone_launch_together_and_a_zone_list_is_held_by_each_of_its_zones(self) -> None:
+        """F-0003 C07, design decision 13: no label, no constraint; two labels, two zones held, either one clashes."""
+        with project(world(slots="3")) as where:
+            _, out, _, _ = self.tick(where, Gh([ticket(1), ticket(2)]))
+            self.assertEqual(selected(out), [1, 2])
+        with project(world(slots="3")) as where:
+            _, out, _, _ = self.tick(where, Gh([zoned(1, "api", "ui"), zoned(2, "ui", "db"), zoned(3, "db")]))
+            self.assertEqual(selected(out), [1, 3], "#2 clashes with #1 on `ui`")
+            self.assertEqual(self.lock_fields(where, 1)["zones"], ["api", "ui"])
+
+    def test_c07_a_dead_lock_and_an_unreadable_one_hold_no_zone(self) -> None:
+        """F-0003 C07: only an agent alive holds a zone; a lock whose zones cannot be read names none."""
+        with project(world(slots="3")) as where:
+            self.hold(where, 7, "hooks", live=False)
+            self.put_lock(where, 8, text="{broken")
+            self.put_lock(where, 9, live=True, text=json.dumps({"ticket": "9", "pid": os.getpid(), "start": "", "zones": "hooks"}))
+            _, out, err, _ = self.tick(where, Gh([zoned(10, "hooks")]))
+            self.assertEqual(selected(out), [10], err)
+
+    def test_c07_a_relaunch_waits_while_its_zone_is_held_and_posts_no_marker(self) -> None:
+        """F-0003 C07, A52: a dead agent whose zone another live agent holds is not relaunched yet, so no comment is posted."""
+        with project(world(cap="3")) as where:
+            self.put_lock(where, 12)
+            self.hold(where, 7, "hooks")
+            gh = Gh([claimed(12, labels=("agent-claimed", "zone:hooks"))])
+            code, out, err, _ = self.tick(where, gh)
+            self.assertEqual((code, self.launch.calls, gh.comments), (0, [], {}), err)
+            self.assertIn("#12 laissé : la zone `hooks` est tenue par un agent", out)
 
 
 if __name__ == "__main__":
