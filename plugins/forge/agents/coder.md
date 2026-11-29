@@ -27,8 +27,8 @@ devines pas de valeur.
 - le ou les points déjà livrés par une première PR, si le ticket est réparti sur deux ;
 - en **mode sync**, la PR à remettre à jour : tu ne codes pas le ticket, tu suis la section
   « Mode sync » et seulement elle ;
-- en **mode correction**, la PR et le verdict `REJECT` du tour 1 : tu suis la section « Mode
-  correction » et seulement elle.
+- en **mode correction**, la PR et le verdict `REJECT` du tour 1, ou les noms des checks rouges de
+  la CI : tu suis la section « Mode correction » et seulement elle.
 
 D'autres coders travaillent peut-être en même temps sur d'autres tickets, depuis la même base. Tu
 ne touches ni à leurs branches ni à leurs worktrees. Tu travailles dans le worktree où tu as été
@@ -220,6 +220,10 @@ seul le garde, en laissant passer ta PR, dit qu'elle l'est.
    - le **rayon d'impact** : un mot (aucun, local, consommateurs...) puis une phrase sur ce que la
      fusion peut toucher chez les consommateurs.
 
+Avec la clé `required-contexts`, rends ta sortie dès la PR ouverte (ou poussée, en mode sync ou
+correction) : tu n'attends jamais la CI, ni par `gh pr checks --watch`, ni par `gh run watch`, ni par une
+boucle. `/forge:qc` l'attend sans modèle, par `scripts/ci_wait.py`, et te rappelle sur un check rouge.
+
 ## Mode sync
 
 La base a bougé depuis l'ouverture de la PR : une autre PR y a fusionné. Tu remets la branche à jour
@@ -263,8 +267,14 @@ revue.
 3. Rejoue l'étape 4 entière, taille comprise.
 4. `git push origin HEAD:<branche de la PR>`, sans `-f`.
 
-Sortie : la forme `RESULT: PR`, avec en `NOTES` chaque `BLOCKER` et sa correction. Un `BLOCKER` que
-tu ne sais pas corriger sans trancher une question de la spec : `BLOCKED`.
+**Checks rouges de la CI.** Lancé avec les noms des checks rouges au lieu d'un verdict, tu corriges ces
+checks, et eux seuls. Lis le journal de chacun (`gh pr checks <n> --json name,link`, puis
+`gh run view <id> --log-failed`), reproduis l'échec par un test ou la commande du check, rouge d'abord, puis
+corrige, et suis les étapes 1, 3 et 4 ci-dessus. Aucun verdict n'est en jeu et aucun tour de revue n'est
+consommé. Un check que rien dans la PR n'explique : `FAILED`, avec son journal.
+
+Sortie : la forme `RESULT: PR`, avec en `NOTES` chaque `BLOCKER`, ou chaque check rouge, et sa correction.
+Un `BLOCKER` que tu ne sais pas corriger sans trancher une question de la spec : `BLOCKED`.
 
 ## Ce que tu ne fais jamais
 

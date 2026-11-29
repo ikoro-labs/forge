@@ -368,7 +368,8 @@ Jamais deux `/forge:qc` en même temps : la fusion est sérielle. Prends la prem
 2. **Intacte ?** `gh pr view <n> --json state,reviews,comments` : la PR est ouverte, sans revue
    GitHub, et sans verdict `ROUND:` si un coder de ce passage l'a ouverte. Sinon elle a été jugée
    ou fusionnée hors de `/forge:qc` : pose `needs-your-attention`, **arrêt sur incident**.
-3. Lance le skill `forge:qc` sur la PR. Il mesure, juge, fusionne sur ACCEPT, and stops the PR open with
+3. Lance le skill `forge:qc` sur la PR. Il attend d'abord la CI de la tête sans modèle (`ci_wait.py`, en
+   fond, avant de prendre le tour de relecture), puis mesure, juge, fusionne sur ACCEPT, and stops the PR open with
    `needs-your-attention` on its third REJECT. Sur un REJECT au tour 1 ou 2, la correction
    revient à un `forge:coder` en **mode correction** (au premier plan, `isolation: worktree`), avec
    la PR, le ticket, la base et le verdict ; le coder qui a ouvert la PR, repris par
@@ -377,6 +378,12 @@ Jamais deux `/forge:qc` en même temps : la fusion est sérielle. Prends la prem
    Lis sa sortie comme à l'étape 2 ; `BLOCKED` ou
    `FAILED` : **arrêt sur incident**. Tu ne corriges rien toi-même. Puis `/forge:qc` reprend au
    tour suivant.
+
+   **CI rouge** (`ci_wait.py`, code 1) : ni verdict ni tour de revue consommé. La correction revient de la même
+   façon à un `forge:coder` en mode correction, avec la PR, le ticket, la base et les noms des checks rouges à la
+   place du verdict ; `BLOCKED` ou `FAILED` : **arrêt sur incident**. Puis `/forge:qc` reprend sur la nouvelle
+   tête. Au troisième rouge d'un même check, ou sur un code 2 ou 3 : `needs-your-attention`, la PR sort de la
+   file, et ce n'est pas un arrêt sur incident : le passage continue.
 
 Après `/forge:qc` :
 
@@ -389,7 +396,8 @@ Après `/forge:qc` :
   incident »), qui passe avant le compte rendu.
 - **Stopped in round 3** (`needs-your-attention`, PR open): the ticket leaves the queue of this
   pass; the human decides, and only their grant (`GRANTED:`) opens a round 4.
-- **`needs-your-attention` sans fusion**, ou fusion refusée : **arrêt sur incident**.
+- **`needs-your-attention` sans fusion**, ou fusion refusée, hors l'arrêt de la CI de l'étape 3 :
+  **arrêt sur incident**.
 - **Après chaque fusion**, relance
   `uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/scripts/question_delay.py" due <projet>`
   (l'étape 0.9) et traite chaque ligne `ECHUE:` comme là : la revue et la fusion ont pris du temps, et une question a pu
@@ -658,6 +666,6 @@ contrat, un schéma ou une règle du `CLAUDE.md`) ne part pas à `forge:staff-en
    `needs-your-attention`, puis arrête-toi.
 
 **L'arrêt.** Quand la PR est fusionnée, ou que son verdict est posté (un `ACCEPT` sur un chemin protégé qui
-attend l'humain, l'arrêt du tour 3, `needs-your-attention`), ou sur un arrêt sur incident, tu rends compte en
+attend l'humain, l'arrêt du tour 3, `needs-your-attention`), ou sur l'arrêt de la CI de l'étape 3, ou sur un arrêt sur incident, tu rends compte en
 une ligne du tableau de l'étape 6 et tu t'arrêtes : tu ne lances aucun autre ticket, ni la revue de bout en
 bout (étapes 3 bis et 5), que mène la session de la feature sans `--ticket`.

@@ -267,6 +267,16 @@ pas. Il n'a été éprouvé que par les tests du dépôt (`tests/test_guard_code
 `tests/test_guard_coder_option_value.py`), qui lui donnent des commandes écrites ; ce garde n'a jamais
 été essayé dans une vraie session de coder, et le refus tel que l'agent le reçoit n'a pas été vu.
 
+Avec la clé `required-contexts`, la CI s'attend sans modèle (ticket #424). `forge:coder` rend la main dès sa PR
+ouverte, et `forge:qc`, avant de prendre le tour de relecture et à chaque tête, lance en fond
+`plugins/forge/scripts/ci_wait.py <projet> <pr>`, qui lit `gh pr checks` toutes les 15 s, 3600 s au plus. Un check
+rouge (code 1) repart vers un coder en mode correction, sans verdict ni tour de revue ; au troisième rouge d'un même
+check, sur un appel faux, un `gh` illisible ou le délai, la PR reçoit `needs-your-attention`. Le délai d'outil de
+la commande de fond (3 700 000 ms) tient dans Claude Code 2.1.332 selon la lecture de son binaire : une session sans
+interface arrête une commande de fond à ce délai, deux heures au plus, et une session interactive ne l'arrête pas.
+Les tests simulent `gh` et l'horloge, sous Linux seulement ; sur une PR réelle, le script n'a été lancé qu'une fois,
+sur une PR déjà verte, et l'attente d'une heure n'a pas été jouée.
+
 Une sonde de plus rejoue la suite sur chaque commit de la PR, avec une clé facultative, `ci-replay-light` :
 à partir des clés `ci-replay`, `install`, `run-limits` et `run-budget`, `plugins/forge/scripts/commit_replay.py` extrait
 chaque commit propre à la PR par `git archive` (comme `base_replay.py`, sans rien écrire dans le dépôt,

@@ -706,7 +706,12 @@ une ligne `Lever:` ne demande ni `Peers:` ni `Searched:`, et aucune session n'es
 - `lever-peers` : `<nom de la session voisine>`
 
 Les noms des checks obligatoires de la branche protégée, un par ligne, comparés par
-`forge:qc-gate` aux check-runs de la PR et à la protection en place.
+`forge:qc-gate` aux check-runs de la PR et à la protection en place. `forge:qc` les attend aussi, sans modèle,
+avant de prendre le tour de relecture : `scripts/ci_wait.py <projet> <pr>` lit `gh pr checks` toutes les 15 s,
+3600 s au plus, et sort en 0 quand chacun est là sans check en cours ni rouge, en 1 au premier check rouge, en 2
+sur un appel faux ou un `gh` illisible, en 3 au délai. Avec la clé, `forge:coder` rend la main dès sa PR ouverte.
+Sans elle, le script sort en 0 en disant « sans objet (clé `required-contexts` absente) », ce qui n'est pas un
+vert.
 
 - `required-contexts` : `<tests>`
 - `required-contexts` : `<lint>`
