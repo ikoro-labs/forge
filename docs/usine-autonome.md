@@ -465,13 +465,18 @@ zone d'un fichier (une par ligne, rien pour un fichier hors de toute zone). Le s
   fichiers changés de la PR, lance `zone-command` sur chacun et pose les étiquettes des zones imprimées, ses
   fichiers réels, même quand elles diffèrent de celles du ticket. Sans `--apply`, il imprime ce qu'il poserait.
 
-Une zone hors de `zones`, donnée au script ou imprimée par la commande, est refusée : la sortie dit
-`REFUSEE: <zone>`, le code est 2 et rien n'est posé, et l'étiquette n'est jamais créée. Aucun script ne retire une
-étiquette `zone:`. Le nom d'un fichier ne change jamais la commande : `zone-command` est découpée une fois, puis
+Pour le ticket, une zone hors de `zones` refuse tout l'appel : la sortie dit `REFUSEE: <zone>`, le code est 2 et
+rien n'est posé, pas même les zones valides du même appel. Pour la PR, le script va fichier par fichier : une zone
+imprimée hors de `zones`, une commande qui sort avec un code non nul ou qui ne peut pas tourner, ou un délai
+dépassé, qui compte comme un échec de ce fichier, laissent la PR sans l'étiquette de ce fichier, et la sortie le
+dit par une ligne `IGNOREE: <chemin> : <raison>`. Un fichier ignoré ne garde aucune de ses zones, même une valide
+qu'il a imprimée avec l'autre ; les étiquettes des autres fichiers sont posées, et l'étiquette d'une zone hors de
+la liste n'est jamais créée. Le script sort alors en 3, que des étiquettes aient été posées ou aucune, pour que
+`forge:feature-build` le dise dans le commentaire du ticket ; 0 veut dire que chaque fichier a été lu, 1 qu'un
+appel de `gh` a échoué. Aucun script ne retire une étiquette `zone:`. Le nom d'un fichier ne change jamais la commande : `zone-command` est découpée une fois, puis
 lancée sans shell, et le chemin entre en un seul argument, qu'il porte des espaces, des guillemets, un `;` ou
 `$()` (un chemin qui commence par un tiret est remis sous la forme `./-nom`, pour n'être jamais une option).
-La commande a 30 secondes par fichier ; une commande qui échoue ou qui n'a pas fini fait sortir le script en 1
-sans rien poser.
+La commande a 30 secondes par fichier.
 
 Sans `zones` ou sans `zone-command`, aucune étiquette n'est posée, `gh` n'est pas appelé, et la sortie dit
 « sans objet (clé `zones` absente) » ou « sans objet (clé `zone-command` absente) » : aucune valeur par défaut. Une
@@ -485,3 +490,40 @@ Ce qui a été essayé : le script et la commande réelle (`python -c ...`, écr
 avec un `gh` simulé ; aucune étiquette n'a été posée sur un vrai dépôt, et le répartiteur qui lirait `zones` n'existe
 pas encore. Windows n'est pas lancé par la CI : le découpage de la ligne de la clé suit les règles d'un shell
 POSIX, un chemin Windows à barres obliques inverses n'y est pas éprouvé.
+
+## Les chaînes de blocage : `ticket_graph.py check` (ticket 10, partie c)
+
+Un ticket qui attend un ticket qui attend un ticket allonge le délai de la feature : le découpage relève les
+longues chaînes et demande de les justifier dans le design. `forge:feature-design` lance, après la publication :
+
+    uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/scripts/ticket_graph.py" check <suivi> <tickets> --design <design>
+
+La chaîne est le plus long chemin du graphe `blocked_by` entre les tickets donnés, compté en tickets, le bloqueur
+d'abord. Un chemin de plus de 3 tickets est une ligne `CHAIN #a > #b > #c > #d (<n> tickets, <état>)`, une par
+chaîne : un chemin qui part d'un ticket que nul autre ticket donné ne bloque et finit à un ticket qui n'en bloque
+aucun, sans répéter les sous-chaînes d'une plus longue. Le seuil de 3 est écrit dans forge (`CHAIN_MAX` de
+`ticket_graph.py`) : aucune clé de `usine.md` ne le porte, et aucune valeur n'est devinée. Le script lit le graphe de
+GitHub, pas le texte des tickets : une chaîne que le graphe tient sans que le texte la dise est relevée, et une
+dépendance écrite seulement dans le texte reste une ligne `missing`, pas une chaîne. Un blocage dont le bloqueur
+n'est pas l'un des tickets donnés n'entre pas dans la chaîne, et un ticket fermé compte comme un autre : `check` ne
+lit aucun état, c'est l'appelant qui choisit les tickets qu'il donne.
+
+La sortie est 1 tant qu'une chaîne listée n'a pas sa ligne G9 dans le design :
+
+    Chaîne justifiée : #a > #b > #c > #d | <raison>
+
+Elle nomme les mêmes tickets dans le même ordre, avec une raison qui n'est pas vide, et il en faut une par chaîne
+listée (deux chaînes qui partagent des tickets en demandent deux). Une ligne qui nomme une autre chaîne, une
+sous-chaîne, une chaîne plus longue ou les mêmes tickets dans un autre ordre ne compte pas ; une raison vide non
+plus, et la sortie le dit. Un point de liste, le gras et la barre échappée d'un tableau sont lus. Le fichier du
+design est celui de l'option `--design` : sans elle, rien ne peut justifier une chaîne (la ligne `CHAIN` le dit, la
+sortie est 1) et aucun design n'est cherché ; un fichier illisible sort en 2, comme un graphe illisible. Une chaîne
+justifiée imprime sa ligne et ne change pas la sortie ; une chaîne de 3 tickets ou moins n'imprime rien.
+
+Un cycle (`#a` bloque `#b` qui bloque `#a`, ou un ticket qui se bloque lui-même) n'a pas de plus long chemin : chaque
+cycle trouvé est une ligne `CYCLE #a > #b > #a`, la sortie est 1, et aucune chaîne n'est mesurée tant qu'il reste. Le
+gabarit du design (`plugins/forge/templates/features/design.md`, section 7) porte la ligne à écrire.
+
+Ce qui a été essayé : `check` avec un `gh` simulé sous Linux, sur les graphes que la spec nomme (quatre tickets
+enchaînés, trois, plusieurs chaînes, des tickets partagés, un cycle, un bloqueur hors de la feature, une raison vide,
+une ligne qui nomme une autre chaîne). Aucun vrai dépôt n'a été lu, et Windows n'est pas lancé par la CI.

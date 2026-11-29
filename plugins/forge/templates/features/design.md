@@ -51,6 +51,10 @@ qui bloque les suivants. Un refactoring large (un changement mécanique dont le 
 code) ne se force pas en tranche verticale : un ticket expand, puis les migrations par lots, puis
 un ticket contract, chacun bloqué par le précédent.>
 
+<Plus longue chaîne de blocage, en tickets. Une chaîne de plus de 3 tickets est relevée par
+`ticket_graph.py check` et se justifie ici, une ligne par chaîne, le bloqueur d'abord :
+`Chaîne justifiée : #a > #b > #c > #d | <raison>`. Aucune chaîne de plus de 3 tickets : aucune ligne.>
+
 ## 8. ADR déclenchés
 
 | ADR | Décision | Statut |

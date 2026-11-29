@@ -98,13 +98,23 @@ Applique `${CLAUDE_PLUGIN_ROOT}/templates/features/protocole.md`, document `desi
    `uv run --no-project --quiet python ${CLAUDE_PLUGIN_ROOT}/scripts/ticket_graph.py link <suivi> <tickets>` :
    chaque ticket devient sous-issue de l'issue de suivi, et chaque ligne `Blocked by #n` de son
    corps un lien `blocked_by`. Puis lance
-   `uv run --no-project --quiet python ${CLAUDE_PLUGIN_ROOT}/scripts/ticket_graph.py check <suivi> <tickets>` :
-   il liste chaque ticket hors de l'issue de suivi, chaque ligne `Blocked by #n` que le graphe n'a pas
-   et chaque ticket dont le corps annonce une dépendance (`Blocked by`, `Depends on`, `Dépend de`,
-   `Bloqué par`, suivi de `#n`) ailleurs que sur une telle ligne, que le script ne lit pas : une
-   dépendance s'écrit donc sur une ligne qui commence par `Blocked by` (le gabarit `ticket.md` la
-   porte). La publication n'est pas terminée tant que la liste n'est pas vide, et un code de sortie 2 (graphe
-   illisible) ne vaut pas `GRAPH ok`.
+   `uv run --no-project --quiet python ${CLAUDE_PLUGIN_ROOT}/scripts/ticket_graph.py check <suivi> <tickets> --design <design>` :
+   `<design>` est le fichier du design de la feature, celui que tu écris ; sans l'option, rien ne peut
+   justifier une chaîne et aucun design n'est cherché. Il liste chaque ticket hors de l'issue de suivi,
+   chaque ligne `Blocked by #n` que le graphe n'a pas et chaque ticket dont le corps annonce une
+   dépendance (`Blocked by`, `Depends on`, `Dépend de`, `Bloqué par`, suivi de `#n`) ailleurs que sur une
+   telle ligne, que le script ne lit pas : une dépendance s'écrit donc sur une ligne qui commence par
+   `Blocked by` (le gabarit `ticket.md` la porte). Il lit aussi, dans le graphe et non dans le texte, la
+   plus longue chaîne de blocage entre les tickets donnés : un chemin de plus de 3 tickets est une ligne
+   `CHAIN #a > #b > #c > #d` (le bloqueur d'abord), une par chaîne, et la sortie est 1 tant que le design ne
+   porte pas, pour chacune, la ligne `Chaîne justifiée : #a > #b > #c > #d | <raison>` qui nomme exactement
+   ces tickets dans cet ordre : une ligne par chaîne listée, une raison vide ou une ligne qui nomme une
+   autre chaîne ne comptent pas. Sur une ligne `CHAIN`, recoupe le découpage pour raccourcir la chaîne (un
+   ticket qui n'attend plus l'autre), ou, si elle est voulue, écris sa ligne dans le design avec la raison
+   (le gabarit du design la porte, section 7), puis relance `check`. Une ligne `CYCLE #a > #b > #a` est un
+   cycle du graphe : aucune chaîne n'est mesurée tant qu'il reste, coupe-le. La publication n'est pas
+   terminée tant que la liste n'est pas vide, et un code de sortie 2 (graphe ou design illisible) ne vaut
+   pas `GRAPH ok`.
 
    **La matrice.** Chaque ticket cite les identifiants de la source qu'il couvre (une ligne
    `Couvre : <identifiants>` dans son corps). Quand `matrice.md` existe dans le dossier de la

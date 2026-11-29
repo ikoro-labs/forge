@@ -223,7 +223,9 @@ la lance pour chaque fichier changé d'une PR ouverte, et la commande imprime un
 fichier hors de toute zone). La PR reçoit l'étiquette `zone:<zone>` de ses fichiers réels, même quand elles
 diffèrent de celles du ticket. Le chemin du fichier est donné en un seul argument, jamais par un shell : un nom
 avec des espaces, des guillemets ou un `;` ne change pas la commande, et un nom qui commence par un tiret est
-remis sous la forme `./-nom`. Une zone imprimée qui n'est pas dans `zones` est refusée, jamais créée. Une ligne
+remis sous la forme `./-nom`. Une zone imprimée qui n'est pas dans `zones`, une commande qui sort non nulle ou qui dépasse son
+délai laissent la PR sans l'étiquette de ce fichier : le script le nomme (une ligne `IGNOREE` par fichier, avec sa
+raison), sort en 3, la zone n'est jamais créée, et les autres fichiers gardent les leurs. Une ligne
 répétée fait échouer la commande qui lit la clé, et sans la clé `zone-command`, aucune étiquette de zone n'est
 posée : « sans objet (clé `zone-command` absente) », aucune valeur par défaut. La clé est libre, dans
 `usine.md`.
