@@ -67,10 +67,10 @@ class TheSkillTheTemplateAndTheDocsSayIt(unittest.TestCase):
                 self.assertIn(phrase, section)
 
     def test_a80_the_changelog_names_the_chain_check_and_what_was_not_tried(self) -> None:
-        """F-0003 A80: the unreleased entry names `CHAIN`, `Chaîne justifiée`, `--design`, `CYCLE`, and says no real repository was read."""
+        """F-0003 A80: the entry that brings the check names `CHAIN`, `Chaîne justifiée`, `--design`, `CYCLE`, and says no real repository was read."""
         entries = re.split(r"^(?=## \[)", CHANGELOG.read_text(encoding="utf-8"), flags=re.MULTILINE)
-        brought = [flat(entry) for entry in entries if entry.startswith("## [Non publié]")]
-        self.assertTrue(brought)
+        brought = [flat(entry) for entry in entries if "`Chaîne justifiée`" in entry and entry.startswith("## [")]
+        self.assertTrue(brought, "no entry of the CHANGELOG names the line `Chaîne justifiée`")
         for phrase in ("`CHAIN`", "`Chaîne justifiée`", "`--design`", "`CYCLE`", "aucun vrai dépôt"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, brought[0])
