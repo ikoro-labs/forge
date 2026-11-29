@@ -276,7 +276,9 @@ def prompt_of(number: int, asked: G5, delay_text: str) -> str:
     """What the decider is told: the number, and the three lines of the question between markers, as data to read."""
 
     def clean(value: str) -> str:
-        return value.replace(OPEN_DATA, "").replace(CLOSE_DATA, "")[:LINE_MAX]
+        while "<<<" in value or ">>>" in value:  # removing one can join the pieces around it: go on until none is left
+            value = value.replace("<<<", "").replace(">>>", "")
+        return value[:LINE_MAX]
 
     return (
         f"Question du ticket #{number}, sans réponse depuis plus de {delay_text} : décide si la matrice te donne la décision, "
