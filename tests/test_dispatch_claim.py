@@ -83,10 +83,10 @@ class ClaimCase(TickCase):
         process.wait()
         return process.pid
 
-    def lock_file(self, where: Path, number: int) -> Path:
+    def lock_file(self, where: Path, number: int | str) -> Path:
         return lock_path(Path(os.path.realpath(where)), str(number))
 
-    def put_lock(self, where: Path, number: int = 12, live: bool = False, text: str | None = None) -> None:
+    def put_lock(self, where: Path, number: int | str = 12, live: bool = False, text: str | None = None) -> None:
         """A lock an earlier tick left: dead by default, held by this process when `live`, or `text` as it stands."""
         path = self.lock_file(where, number)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -439,6 +439,17 @@ class Relaunching(ClaimCase):
                 trace = self.trace()
             self.assertEqual((code, self.launch.calls, gh.writes()), (1, [], []))
             self.assertEqual([(line.get("reason"), line["launched"]) for line in trace], [("gh", 0)])
+
+
+class UndoingTheLock(ClaimCase):
+    def test_a46_a_lock_that_cannot_be_released_is_named_and_the_tick_exits_1_without_a_traceback(self) -> None:
+        """F-0003 A46 (the undo itself): `release` failing by `OSError` is a step that failed, like a `gh` write."""
+        with project(world()) as where, mock.patch("agent_lock.release", side_effect=PermissionError("read-only")):
+            code, out, err, gh = self.tick(where, Gh([ticket(12)], fail_on=("labels[]=",)))
+            trace = self.trace()
+        self.assertEqual((code, gh.assignees(12), self.events(trace)), (1, [], [("tick", None, None)]), out)
+        self.assertIn("défait en partie : le verrou local à retirer à la main", err)
+        self.assertEqual(trace[-1].get("reason"), "gh")
 
 
 class Keys(ClaimCase):

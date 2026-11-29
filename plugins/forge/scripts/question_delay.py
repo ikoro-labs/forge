@@ -30,7 +30,8 @@ passes each due question to `forge:staff-engineer` or `forge:product-owner`.
       (question-default-delay)` says why and `needs-your-attention` is added where the item lacks it.
 
 Nothing is written without `--apply`; the plan is printed (`--json` for one document). The two
-comments restart the delay of `due`. A key `question-default-delay` absent is "sans objet": nothing is
+comments restart the delay of `due`. An applied plan adds one `question` line to the trace
+of the dispatcher (`dispatch_trace.py`). A key `question-default-delay` absent is "sans objet": nothing is
 listed, decided or written, and no delay is guessed. A delay it cannot read, or a key repeated, a
 verdict it cannot read, fail the command (code 2); a `gh` that fails, code 1. The standard library only.
 """
@@ -49,6 +50,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
 
+import dispatch_trace  # noqa: E402  the trace line of an applied question
 import factory_slo  # noqa: E402  its `gh` runner and its reader of paginated JSON
 import parse_output  # noqa: E402  the reader of the deciders' block
 import sla  # noqa: E402  the hooks' reader of a delay (`24 h`, `3 j`), which `min` extends here
@@ -62,7 +64,8 @@ MINUTES = re.compile(r"^(\d+)\s*min$")
 ABSENT = f"sans objet (clé `{KEY}` absente)"
 ATTENTION = "needs-your-attention"
 # Labels that say a human is awaited; the first two are answered by a default decision and removed.
-ANSWERABLE = ("ready-for-human", "needs-info")
+NEEDS_INFO = "needs-info"
+ANSWERABLE = ("ready-for-human", NEEDS_INFO)
 READY = "ready-for-agent"
 WAITING = (*ANSWERABLE, ATTENTION)
 # The first line of what `route` posts: it restarts the delay of the question.
@@ -87,7 +90,11 @@ def parse_delay(text: str) -> timedelta | None:
 
 def load_delay(project: Path) -> tuple[timedelta, str] | None:
     """The delay the key declares and its text, None when the key is absent."""
-    values = usine.load(project).get(KEY)
+    return delay_of(usine.load(project).get(KEY))
+
+
+def delay_of(values: list[str] | None) -> tuple[timedelta, str] | None:
+    """The delay the lines of the key declare (a configuration read elsewhere than in the tree) and its text."""
     if not values:
         return None
     if len(values) > 1:
@@ -113,6 +120,12 @@ def label_names(item: dict) -> list[str]:
 
 def kind_of(item: dict) -> str:
     return "pull request" if "pull_request" in item else "issue"
+
+
+def waits(item: dict) -> bool:
+    """True while `item` is an open issue that waits for an answer: `needs-info` held, `needs-your-attention` not."""
+    held = label_names(item)
+    return kind_of(item) == "issue" and str(item.get("state", "open")).lower() == "open" and NEEDS_INFO in held and ATTENTION not in held
 
 
 def instant(value: object) -> datetime | None:
@@ -242,6 +255,8 @@ class Plan:
     reason: str
     add_labels: list[str] = field(default_factory=list)
     remove_labels: list[str] = field(default_factory=list)
+    case: str = ""
+    recommendation: str = ""
 
     def to_dict(self, applied: bool) -> dict:
         return {
@@ -296,7 +311,12 @@ def plan_for(fields: dict[str, str], item: dict, agent: str, delay_text: str) ->
         remove = [name for name in held if name in ANSWERABLE]
         if remove and kind_of(item) == "issue" and READY not in held:
             add.append(READY)
-        return Plan("post-default", number, comment, "décision déléguée, posée par défaut", add, remove)
+        return Plan("post-default", number, comment, "décision déléguée, posée par défaut", add, remove, cell, decision)
+    return reminder(item, why, delay_text, cell, decision, ground)
+
+
+def reminder(item: dict, why: str, delay_text: str, cell: str = "", decision: str = "", ground: str = "") -> Plan:
+    """The reminder that leaves the question to the human: `why` it is not decided, and `needs-your-attention`."""
     comment = (
         f"Rappel ({KEY}) : cette question attend une réponse depuis plus de {delay_text} et ne se "
         f"tranche pas par défaut ({why}).\n\n"
@@ -305,18 +325,41 @@ def plan_for(fields: dict[str, str], item: dict, agent: str, delay_text: str) ->
         f"Source : {ground or 'non écrite'}\n\n"
         f"L'étiquette `{ATTENTION}` la signale à l'humain, qui garde la décision."
     )
-    add = [ATTENTION] if ATTENTION not in held else []
-    return Plan("remind-human", number, comment, why, add, [])
+    add = [ATTENTION] if ATTENTION not in label_names(item) else []
+    return Plan("remind-human", int(item["number"]), comment, why, add, [], cell, decision)
 
 
 def apply(plan: Plan, run: Runner, project: Path) -> None:
-    """Post the comment, then add and remove the labels, in that order; RuntimeError when `gh` fails."""
+    """Post the comment, then add and remove the labels, in that order; RuntimeError when `gh` fails.
+
+    Once every write is accepted, one `question` line goes to the trace (A61, G3), never the comment.
+    """
     base = f"{ISSUES}/{plan.item}"
     run(["gh", "api", f"{base}/comments", "-f", f"body={plan.comment}"], project)
     for label in plan.add_labels:
         run(["gh", "api", f"{base}/labels", "-f", f"labels[]={label}"], project)
     for label in plan.remove_labels:
         run(["gh", "api", "-X", "DELETE", f"{base}/labels/{label}"], project)
+    dispatch_trace.write("question", project, item=plan.item, case=plan.case or None, recommendation=plan.recommendation or None, action=plan.action)
+
+
+def read_item(run: Runner, project: Path, number: int) -> dict:
+    """The ticket or pull request `number`; RuntimeError when `gh` fails or answers nothing readable."""
+    item = factory_slo.parse_stream(run(["gh", "api", f"{ISSUES}/{number}"], project))
+    if not item or not isinstance(item[0], dict) or "number" not in item[0]:
+        raise RuntimeError(f"le ticket ou la PR #{number} ne se lit pas")
+    return item[0]
+
+
+def route_verdict(text: str, item: dict, agent: str, delay_text: str, run: Runner, project: Path, apply_it: bool) -> Plan:
+    """The plan a verdict gives for `item`, applied when `apply_it`; `OutputError` when no block can be read.
+
+    The delay text is the caller's: `route` reads it in the working tree, the dispatcher's runner on `origin/main`.
+    """
+    plan = plan_for(parse_output.parse_decider(text), item, agent, delay_text)
+    if apply_it:
+        apply(plan, run, project)
+    return plan
 
 
 def run_route(args: argparse.Namespace, run: Runner, now: datetime) -> int:
@@ -324,17 +367,11 @@ def run_route(args: argparse.Namespace, run: Runner, now: datetime) -> int:
     if loaded is None:
         print(f"ROUTE: {ABSENT}")
         return 0
-    _, text = loaded
     try:
-        fields = parse_output.parse_decider(Path(args.verdict).read_text(encoding="utf-8"))
+        verdict = Path(args.verdict).read_text(encoding="utf-8")
+        plan = route_verdict(verdict, read_item(run, args.projet, args.item), args.agent, loaded[1], run, args.projet, args.apply)
     except (parse_output.OutputError, OSError, UnicodeDecodeError) as error:
         raise DelayError(f"le verdict de `{args.verdict}` ne se lit pas : {error}") from error
-    item = factory_slo.parse_stream(run(["gh", "api", f"{ISSUES}/{args.item}"], args.projet))
-    if not item or not isinstance(item[0], dict) or "number" not in item[0]:
-        raise RuntimeError(f"le ticket ou la PR #{args.item} ne se lit pas")
-    plan = plan_for(fields, item[0], args.agent, text)
-    if args.apply:
-        apply(plan, run, args.projet)
     if args.json:
         print(json.dumps(plan.to_dict(args.apply), ensure_ascii=False, indent=2))
         return 0

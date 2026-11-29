@@ -278,6 +278,51 @@ class Reserved(unittest.TestCase):
         self.assertEqual(gh.writes, [])
 
 
+class WritesFail(Gh):
+    """A `gh` that reads and refuses every write."""
+
+    def __call__(self, argv: list[str], cwd: Path) -> str:
+        if "-f" in argv or "-X" in argv:
+            raise RuntimeError("`gh api` a échoué : stand-in")
+        return super().__call__(argv, cwd)
+
+
+def trace_lines(project: Project) -> list[dict]:
+    lines: list[dict] = []
+    for path in sorted((project.dir / ".claude" / "hooks" / "state" / "dispatch").glob("*.jsonl")):
+        lines.extend(json.loads(raw) for raw in path.read_text(encoding="utf-8").splitlines())
+    return lines
+
+
+class Traced(unittest.TestCase):
+    def test_a61_an_applied_question_writes_one_line_with_the_case_the_recommendation_and_the_action(self) -> None:
+        """F-0003 A61, G3: `post-default` and `remind-human` each leave the ticket, the cell, the first line, the action."""
+        for verdict, case, action in ((STAFF, "P1", "post-default"), (RESERVED, "H1", "remind-human")):
+            with self.subTest(action=action):
+                project = Project(self)
+                code, out = project.route(waiting(["needs-info"], 30), verdict, "--apply")
+                self.assertEqual(code, 0, out)
+                (line,) = trace_lines(project)
+                self.assertEqual((line["event"], line["item"], line["case"], line["action"], line["project"]), ("question", 12, case, action, str(project.dir)))
+                self.assertTrue(line["recommendation"].startswith(("Call it", "A human merges")), line)
+                self.assertNotIn("Raison et source", json.dumps(line))  # never the body of the comment
+
+    def test_a61_nothing_is_traced_before_github_accepted_the_writes_or_without_apply(self) -> None:
+        """F-0003 A61, G3: a plan only, or a `gh` that refused, is not an applied question."""
+        project = Project(self)
+        project.route(waiting(["needs-info"], 30), STAFF)
+        code, out = project.route(WritesFail({12: issue(12, ["needs-info"])}, {12: [labeled("needs-info", 30)]}), STAFF, "--apply")
+        self.assertEqual((code, trace_lines(project)), (1, []), out)
+
+    def test_a61_a_trace_that_cannot_be_written_changes_no_decision(self) -> None:
+        """F-0003 G3: the folder of the state is a file; the comment and the labels are written all the same."""
+        project = Project(self)
+        (project.dir / ".claude").write_text("not a folder", encoding="utf-8")
+        gh = waiting(["needs-info"], 30)
+        code, out = project.route(gh, STAFF, "--apply")
+        self.assertEqual((code, len(gh.bodies()), gh.added()), (0, 1, ["labels[]=ready-for-agent"]), out)
+
+
 class Due(unittest.TestCase):
     def test_a_question_past_the_delay_is_listed_and_one_under_it_is_not(self) -> None:
         """#260 A1: waiting since the last label event; the bound itself is past."""
