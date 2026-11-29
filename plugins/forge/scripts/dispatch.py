@@ -56,6 +56,7 @@ import agent_lock  # noqa: E402  the places the local locks hold, and the claim
 import dispatch_trace  # noqa: E402  the trace line of an event
 import factory_slo  # noqa: E402  its `gh` runner
 import guard_pause  # noqa: E402  the path of the pause switch
+import guard_pr_cap  # noqa: E402  the tickets a PR cites
 import handoff_header  # noqa: E402  the main checkout the locks are keyed by
 import handoff_trigger  # noqa: E402  the folder of the host's state
 import question_delay  # noqa: E402  its reader of a delay, and of the list of issues
@@ -318,10 +319,68 @@ class Dispatcher:
         if left:
             print(f"CLAIM: #{number} défait en partie : {' et '.join(left)} à retirer à la main", file=sys.stderr)
 
-    def run(self, ordered: list[sla.Ticket], items: list[dict], free: int) -> None:
-        """Claim and launch the tickets of `ordered`, in order, while a place is free."""
+    def pulls_of(self, number: int) -> list[dict]:
+        """The pull requests whose body cites ticket `number`; the list of the repository is read once per tick."""
+        if self._pulls is None:
+            self._pulls = question_delay.gh_list(self.run_gh, self.project, f"{PULLS}?state=all&per_page=100")
+        return [pull for pull in self._pulls if str(number) in guard_pr_cap.cited(str(pull.get("body") or ""))]
+
+    def relaunches_of(self, number: int) -> int:
+        """The relaunches already made for ticket `number`: its comments that carry the marker (C08, G6)."""
+        comments = question_delay.gh_list(self.run_gh, self.project, f"{ISSUES}/{number}/comments?per_page=100")
+        return sum(1 for comment in comments if MARKED.search(str(comment.get("body") or "")))
+
+    def review(self, item: dict) -> int | None:
+        """What a claimed ticket needs: the number of its next relaunch, or None (alive, left alone, capped, waiting).
+
+        A ticket is dead when its lock is, or when it has none and its assignee is the agent's. A lock that is alive or
+        unreadable, and a ticket the human holds, are left alone. A PR that closes the ticket and is merged ends it;
+        an open PR with `needs-your-attention` waits for a human, and so does a ticket that carries the label itself.
+        """
+        number = item.get("number")
+        if not isinstance(number, int) or question_delay.kind_of(item) != "issue" or ATTENTION in question_delay.label_names(item):
+            return None
+        state = agent_lock.status(self.root, str(number))
+        assignees = [str(who.get("login", "")).lower() for who in item.get("assignees") or [] if isinstance(who, dict)]
+        if state in ("alive", "unreadable") or (state == "absent" and self.login().lower() not in assignees):
+            return None
+        for pull in self.pulls_of(number):
+            labels = question_delay.label_names(pull)
+            if pull.get("merged_at") and str(number) in guard_pr_cap.CLOSING.findall(str(pull.get("body") or "")):
+                print(f"RELANCE: #{number} laissé : la PR #{pull.get('number')} qui le ferme est fusionnée")
+                return None
+            if pull.get("state") == "open" and ATTENTION in labels:
+                print(f"RELANCE: #{number} laissé : la PR #{pull.get('number')} attend un humain (`{ATTENTION}`)")
+                return None
+        made = self.relaunches_of(number)
+        cap = self.keys.cap
+        if cap is None:
+            print(f"TICK: sans objet (clé `{CAP_KEY}` absente) : #{number} n'est pas relancé, il reçoit `{ATTENTION}`")
+            self.write("POST", f"{number}/labels", f"labels[]={ATTENTION}")
+            dispatch_trace.write("cap", self.project, ticket=number, attempt=made + 1)
+        elif made >= cap:
+            print(f"PLAFOND: #{number} a été relancé {made} fois, plafond {cap} : il reçoit `{ATTENTION}`")
+            self.write("POST", f"{number}/labels", f"labels[]={ATTENTION}")
+            self.write("POST", f"{number}/comments", f"body=forge-dispatch: the agent of this ticket died after {made} relaunches, the cap `{CAP_KEY}` is {cap}. A human is needed.")
+            self.write("DELETE", f"{number}/labels/{CLAIMED}")
+            if self.login().lower() in assignees:
+                self.write("DELETE", f"{number}/assignees", f"assignees[]={self.login()}")
+            dispatch_trace.write("cap", self.project, ticket=number, attempt=made + 1)
+        else:
+            return made + 1
+        return None
+
+    def run(self, ordered: list[sla.Ticket], items: list[dict], claimed: list[dict], free: int) -> None:
+        """Relaunch the dead agents, then claim and launch the tickets of `ordered`, in order, while a place is free.
+
+        The cap and the missing cap are settled for every dead agent, a place or not: they launch nothing.
+        """
         by_number = {item["number"]: item for item in items if isinstance(item.get("number"), int)}
         try:
+            for item in sorted((found for found in claimed if isinstance(found.get("number"), int)), key=lambda found: int(found["number"])):
+                relaunch = self.review(item)
+                if relaunch is not None and len(self.started) < free:
+                    self.start(item["number"], item, relaunch)
             for found in ordered:
                 if len(self.started) >= free:
                     break
@@ -362,6 +421,7 @@ def tick(project: Path, run: Runner, launch: Launcher, stop: Stopper) -> int:
         return UNREADABLE
     try:
         items = question_delay.gh_list(run, project, f"{ISSUES}?state=open&labels={READY}&per_page=100")
+        claimed = question_delay.gh_list(run, project, f"{ISSUES}?state=open&labels={CLAIMED}&per_page=100")
     except (RuntimeError, ValueError) as error:  # ValueError: an answer that is not JSON is a `gh` that failed
         print(f"TICK: gh en échec : {error}", file=sys.stderr)
         dispatch_trace.write("tick", project, launched=0, reason="gh")
@@ -373,7 +433,7 @@ def tick(project: Path, run: Runner, launch: Launcher, stop: Stopper) -> int:
     free = max(slots - agent_lock.occupied(boss.root), 0)
     code, reason = DONE, None
     try:
-        boss.run(ordered, items, free)
+        boss.run(ordered, items, claimed, free)
     except Failure as failure:
         print(f"TICK: {failure}", file=sys.stderr)
         code, reason = GH_FAILED, failure.reason
