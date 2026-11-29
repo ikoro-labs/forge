@@ -54,12 +54,20 @@ Applique `${CLAUDE_PLUGIN_ROOT}/templates/features/protocole.md`, document `desi
      publié, en tickets du budget (`feature-tickets`), jamais en une quatrième partie. Le budget
      en PR de la feature est `feature-tickets` fois 3.
    - **La taille.** Pour chaque ticket, estime la taille du diff qu'il demande, en lignes lisibles (le
-     code, les tests et les documents écrits à la main, sans fichier généré ni verrou), et écris
-     l'estimation dans le ticket. Un ticket de plus de 1 000 lignes lisibles est coupé en parties, chacune
-     livrant des points entiers du ticket en `Refs #n`, dans les PR que la clé `ticket-pr-cap` admet.
-     Les tickets pas commencés (sans PR ouverte ni fusionnée) sont redécoupés à cette règle ; ceux en
-     cours gardent les règles avec lesquelles ils ont commencé. Sans la clé `ticket-pr-cap`, l'étape est
-     « sans objet (clé `ticket-pr-cap` absente) » : aucun plafond n'est deviné pour décider de la coupe.
+     code, les tests et les documents écrits à la main, sans fichier généré ni verrou), et écris-la dans
+     le corps de chaque ticket publié sur une ligne `Taille estimée : <n> lignes lisibles`, et pour
+     chaque partie d'un ticket coupé sur la même ligne, qu'une coupe soit demandée ou non. La clé
+     `ticket-size-max` donne le seuil, en lignes lisibles : un ticket estimé au-dessus est coupé en
+     parties du même ticket, chacune livrant des points entiers du ticket en `Refs #n`, estimée au
+     plus à ce seuil, dans les PR que la clé `ticket-pr-cap` admet. La coupe ne publie jamais un ticket
+     nouveau : une partie est une PR du ticket, pas un ticket. Quand le découpage
+     repasse, les tickets publiés avant la clé `ticket-size-max` et pas commencés (sans PR ouverte ni
+     fusionnée) sont redécoupés au seuil ; ceux en cours gardent leurs règles, celles avec lesquelles
+     ils ont commencé. Sans la clé `ticket-pr-cap`, l'étape est « sans objet (clé
+     `ticket-pr-cap` absente) » : aucun plafond n'est deviné pour décider de la coupe. Sans la clé
+     `ticket-size-max`, la taille reste estimée et écrite, et la coupe est « sans objet (clé
+     `ticket-size-max` absente) » : aucun seuil n'est deviné ni écrit ici, et un ticket n'est pas coupé
+     pour sa taille.
    - **Le prérefactoring d'abord.** Quand le changement demandé serait difficile dans le code tel
      qu'il est, rends-le facile d'abord (le prérefactoring), puis fais le changement facile. Le
      prérefactoring a son propre ticket, qui bloque ceux qui en dépendent, et ne change aucun

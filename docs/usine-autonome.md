@@ -15,6 +15,7 @@ gabarit `plugins/forge/templates/usine.md` donne la forme de chacune.
 | `agent-login` | `docs/agents/usine-gardes.md` | le login que portent les gestes de l'application |
 | `ignored-session` | `docs/agents/usine.md` | les noms de session (exact, ou préfixe fini par `*`) des agents d'un répartiteur, que `handoff_header.py sessions` ne compte pas comme sessions au travail |
 | `human-collections` | `docs/agents/usine-gardes.md` | les collections de pages (`<adresse de l'artefact> \| <collection>`) que le garde `guard_human_data` ferme aux écritures d'un agent |
+| `ticket-size-max` | `docs/agents/usine.md` | le seuil de taille d'un ticket, en lignes lisibles, que `forge:feature-design` compare à l'estimation au découpage |
 
 ## L'identité GitHub des agents
 
@@ -426,3 +427,24 @@ Le relevé compte enfin les tickets publiés après la clé `ticket-size-max` qu
 (cible 0, sur tout l'historique, hors des fenêtres). La date de départ est celle du premier commit de la base qui
 porte la ligne de la clé dans `docs/agents/usine.md`. Les PR d'un ticket sont comptées comme `guard_pr_cap.py` les
 compte. Sans l'une des deux clés, ou sans commit de la base qui porte `ticket-size-max`, la mesure est « sans objet ».
+
+## La taille d'un ticket : la clé `ticket-size-max` (ticket 10, partie a)
+
+Le découpage de `forge:feature-design` estime la taille du diff que demande chaque ticket, en lignes lisibles
+(le code, les tests et les documents écrits à la main, sans fichier généré ni verrou), et l'écrit dans le
+corps du ticket sur une ligne `Taille estimée : <n> lignes lisibles`, qu'une coupe soit demandée ou non. Le
+même format sert à chaque partie d'un ticket coupé.
+
+La clé libre `ticket-size-max`, une ligne de `docs/agents/usine.md` (`<lignes>`, un nombre entier), donne le
+seuil. Un ticket estimé au-dessus est coupé en parties du même ticket : chacune livre des points entiers en
+`Refs #n`, est estimée au plus à ce seuil et tient dans les PR que `ticket-pr-cap` admet. La coupe n'ouvre
+jamais un ticket nouveau. Quand le découpage repasse, les tickets publiés avant la clé et pas commencés (sans PR
+ouverte ni fusionnée) sont redécoupés au seuil ; ceux en cours gardent leurs règles, celles avec lesquelles ils
+ont commencé. Le seuil de 1 000 lignes, écrit en dur dans le skill par la 1.25.0, a quitté le
+skill : la valeur est celle du projet.
+
+Sans la clé, « sans objet (clé `ticket-size-max` absente) » : la taille est estimée et écrite, la coupe ne
+tourne pas et aucune valeur n'est devinée. Un projet qui n'écrit pas la clé perd la coupe à 1 000 lignes de la
+1.25.0 (le `CHANGELOG.md` de la version qui apporte la clé le dit). Pour la garder, l'humain du projet écrit
+`- \`ticket-size-max\` : \`1000\`` dans le `usine.md` de son projet. La clé ne borne aucun pouvoir de l'agent :
+elle est libre, une PR ordinaire la change. Ce dépôt ne la déclare pas encore.

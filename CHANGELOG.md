@@ -9,6 +9,24 @@ Ce dépôt a été recréé le 2026-10-23 ; l'ancien est `ikoro-labs/forge-archi
 numéros de PR et de ticket nus (`#38`) renvoient à l'ancien dépôt ; un renvoi au nouveau dépôt
 porte son nom (`ikoro-labs/forge#7`).
 
+## [Non publié]
+
+La clé libre `ticket-size-max` remplace le seuil de 1 000 lignes écrit en dur dans `forge:feature-design`
+(F-0003, ticket 10, partie a). Pas de nouvelle version : la montée de version est celle de la session de
+publication.
+
+- Skills : `forge:feature-design` lit le seuil de coupe dans `ticket-size-max`, écrit sur chaque ticket publié
+  et sur chaque partie la ligne `Taille estimée : <n> lignes lisibles`, et coupe en parties du même ticket
+  (`Refs #n`), jamais en tickets nouveaux. Sans la clé, la taille est estimée et écrite, et la coupe est « sans
+  objet (clé `ticket-size-max` absente) » : aucun seuil n'est deviné. Les tickets publiés avant la clé et pas
+  commencés sont redécoupés au seuil ; ceux en cours gardent leurs règles.
+- Tests : `tests/test_ticket_size_max.py` ; le test de `forge:feature-design` de la PR ikoro-labs/forge#384 lit la clé
+  et non plus 1 000 lignes.
+- Gestes humains : **un projet sans la clé `ticket-size-max` perd la coupe à 1 000 lignes** que la 1.25.0 lui
+  donnait sans clé (ikoro-labs/forge#384). Ce relâchement est voulu : aucune clé ne prend de valeur par défaut.
+  Pour la garder, le projet écrit `ticket-size-max` à `1000` dans son `docs/agents/usine.md`, clé libre qu'une PR
+  ordinaire change. Ce dépôt ne la déclare pas dans cette PR.
+
 ## [1.26.0] - 2026-11-29
 
 La première partie de F-0003 (l'usine autonome) : l'identité GitHub des agents, les collections de l'humain

@@ -168,17 +168,20 @@ class TheTicketCutSizesTheTickets(unittest.TestCase):
         self.assertIn("**La taille.**", cut)
         return cut.split("**La taille.**", 1)[1].split("- **", 1)[0]
 
-    def test_a3_the_cut_estimates_the_size_and_cuts_over_1000_lines_into_parts(self) -> None:
-        """Ticket #381, A3: each ticket's size is estimated; one over 1 000 readable lines is cut into parts (`Refs #n`)."""
+    def test_a3_the_cut_estimates_the_size_and_cuts_over_the_threshold_into_parts(self) -> None:
+        """Ticket #381, A3: each ticket's size is estimated; one over the threshold of `ticket-size-max` is cut into parts (`Refs #n`).
+
+        The threshold left the skill with F-0003 A74 (ikoro-labs/forge#409): the key holds it.
+        """
         rule = self.size_rule()
-        for phrase in ("estime la taille", "plus de 1 000 lignes lisibles", "parties", "`Refs #n`"):
+        for phrase in ("estime la taille", "`ticket-size-max`", "parties", "`Refs #n`"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, rule)
 
     def test_a3_tickets_not_started_are_recut_and_those_in_flight_keep_the_rules(self) -> None:
         """Ticket #381, A3: a ticket not started is re-cut to this rule; one in flight keeps the rules it began with."""
         rule = self.size_rule()
-        for phrase in ("pas commencés", "redécoupés", "en cours", "gardent les règles"):
+        for phrase in ("pas commencés", "redécoupés", "en cours", "gardent leurs règles"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, rule)
 
