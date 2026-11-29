@@ -74,6 +74,12 @@ class TheGuardFileHoldsTheSensitiveKeys(unittest.TestCase):
         self.assertEqual(config["merge-method"], ["merge"])
 
 
+class TheDispatchCommandPrintsItsResult(unittest.TestCase):
+    def test_455_the_dispatch_command_prints_json_so_a_run_can_trace_its_cost(self) -> None:
+        """#455: the cost of a run is read from the JSON it prints; without the flag, none is traced."""
+        self.assertIn(" --output-format json ", parse(read(GUARD_FILE))["dispatch-command"][0])
+
+
 class TheGuardFileIsTheProtectedPath(unittest.TestCase):
     def test_b6_protected_path_names_the_guard_file_and_no_longer_usine_md(self) -> None:
         """#345 B6: the key lists the guard file, not `usine.md`, beside the three paths it already held."""
