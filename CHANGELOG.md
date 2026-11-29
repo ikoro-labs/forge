@@ -29,7 +29,12 @@ La clé libre `ticket-size-max` remplace le seuil de 1 000 lignes écrit en dur 
   commande.
 - Scripts : `zone_labels.py` (`ticket` et `pr`) lance `gh` et `zone-command` par listes d'arguments, sans shell :
   un nom de fichier n'est qu'un argument. Aucun script que la CI ou `forge:qc-gate` lance ne lit une étiquette
-  `zone:`.
+  `zone:`. `zone_labels.py pr` va fichier par fichier, comme la spec de `zone-command` le demande : une zone hors de
+  `zones`, un code non nul ou un délai dépassé laissent la PR sans l'étiquette de ce fichier, nommé par une ligne
+  `IGNOREE: <chemin> : <raison>`, et les étiquettes des autres fichiers sont posées. Le script sort alors en code 3
+  (0 : chaque fichier lu). La première version du script refusait l'appel entier (code 1 ou 2, aucune étiquette) :
+  c'est corrigé ici, aucun projet ne déclarait encore les clés. `ticket` garde son refus entier d'une zone hors de la
+  liste.
 - Tests : `tests/test_ticket_size_max.py` ; le test de `forge:feature-design` de la PR ikoro-labs/forge#384 lit la clé
   et non plus 1 000 lignes. `tests/test_ticket_zones.py` et `tests/test_zone_label_unread.py` pour les zones. Les
   zones ont été essayées sous Linux avec un `gh` simulé et une vraie commande ; Windows n'est pas lancé par la CI,

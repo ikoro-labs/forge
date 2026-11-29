@@ -465,13 +465,18 @@ zone d'un fichier (une par ligne, rien pour un fichier hors de toute zone). Le s
   fichiers changés de la PR, lance `zone-command` sur chacun et pose les étiquettes des zones imprimées, ses
   fichiers réels, même quand elles diffèrent de celles du ticket. Sans `--apply`, il imprime ce qu'il poserait.
 
-Une zone hors de `zones`, donnée au script ou imprimée par la commande, est refusée : la sortie dit
-`REFUSEE: <zone>`, le code est 2 et rien n'est posé, et l'étiquette n'est jamais créée. Aucun script ne retire une
-étiquette `zone:`. Le nom d'un fichier ne change jamais la commande : `zone-command` est découpée une fois, puis
+Pour le ticket, une zone hors de `zones` refuse tout l'appel : la sortie dit `REFUSEE: <zone>`, le code est 2 et
+rien n'est posé, pas même les zones valides du même appel. Pour la PR, le script va fichier par fichier : une zone
+imprimée hors de `zones`, une commande qui sort avec un code non nul ou qui ne peut pas tourner, ou un délai
+dépassé, qui compte comme un échec de ce fichier, laissent la PR sans l'étiquette de ce fichier, et la sortie le
+dit par une ligne `IGNOREE: <chemin> : <raison>`. Un fichier ignoré ne garde aucune de ses zones, même une valide
+qu'il a imprimée avec l'autre ; les étiquettes des autres fichiers sont posées, et l'étiquette d'une zone hors de
+la liste n'est jamais créée. Le script sort alors en 3, que des étiquettes aient été posées ou aucune, pour que
+`forge:feature-build` le dise dans le commentaire du ticket ; 0 veut dire que chaque fichier a été lu, 1 qu'un
+appel de `gh` a échoué. Aucun script ne retire une étiquette `zone:`. Le nom d'un fichier ne change jamais la commande : `zone-command` est découpée une fois, puis
 lancée sans shell, et le chemin entre en un seul argument, qu'il porte des espaces, des guillemets, un `;` ou
 `$()` (un chemin qui commence par un tiret est remis sous la forme `./-nom`, pour n'être jamais une option).
-La commande a 30 secondes par fichier ; une commande qui échoue ou qui n'a pas fini fait sortir le script en 1
-sans rien poser.
+La commande a 30 secondes par fichier.
 
 Sans `zones` ou sans `zone-command`, aucune étiquette n'est posée, `gh` n'est pas appelé, et la sortie dit
 « sans objet (clé `zones` absente) » ou « sans objet (clé `zone-command` absente) » : aucune valeur par défaut. Une

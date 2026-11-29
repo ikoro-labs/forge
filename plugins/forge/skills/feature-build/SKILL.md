@@ -271,10 +271,15 @@ phrase que le script a rendue ; un second échec se traite comme `RESULT: FAILED
   coder une fois (`SendMessage`) avec la phrase fausse ; ensuite, la PR entre dans la file de revue.
   Avant la revue, pose-lui les étiquettes de ses zones, lues sur ses fichiers réels et non sur le ticket :
   `uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/scripts/zone_labels.py" pr <n> --apply`
-  (`zone_labels.py pr` lance la commande de la clé `zone-command` sur chaque fichier changé). Une zone
-  imprimée qui n'est pas dans `zones` est refusée (sortie 2, rien n'est posé), jamais créée ; sans l'une des
-  deux clés, la sortie dit « sans objet » et aucune étiquette n'est posée. Une sortie 1 (la commande ou `gh`
-  a échoué) se dit dans le commentaire du ticket, et la PR entre dans la file sans ses étiquettes de zone.
+  (`zone_labels.py pr` lance la commande de la clé `zone-command` sur chaque fichier changé). Le script
+  va fichier par fichier : une zone imprimée qui n'est pas dans `zones`, une commande qui sort non nulle ou qui
+  dépasse son délai laissent ce fichier sans étiquette, et le script le nomme (une ligne `IGNOREE` par fichier,
+  avec sa raison) ; les étiquettes des autres fichiers sont posées, et une zone hors de la liste n'est jamais
+  créée. Une sortie 3 (au moins un fichier ignoré) se dit dans le commentaire du ticket, avec chaque ligne
+  `IGNOREE`, et la PR entre dans la file avec les étiquettes posées. Sans l'une des deux clés, la sortie dit
+  « sans objet » et aucune étiquette n'est posée. Une sortie 1 (`gh` a échoué) ou 2 (clé illisible : `{path}`
+  manque, ligne répétée) se dit aussi dans le commentaire du ticket, et la PR entre dans la file sans ses
+  étiquettes de zone.
 - `RESULT: BLOCKED` : d'abord l'agent `forge:staff-engineer` (outil Agent, au premier plan), ou
   `forge:product-owner` si la question est produit ou UX, avec la question, la recommandation du
   coder, le ticket et la feature. Un `TECHNICAL` de `forge:product-owner` part, une fois, vers

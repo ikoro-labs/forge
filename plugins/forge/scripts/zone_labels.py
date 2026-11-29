@@ -20,13 +20,19 @@ Both keys are needed for either command. With `zones` or `zone-command` absent, 
 not called, the exit code is 0 and a line `ZONES: sans objet (clé `<nom>` absente)` names each absent key; no key
 has a default. A `zone-command` line repeated fails the command (code 2, nothing is called).
 
-A zone outside the key `zones`, given to `ticket` or printed by the command, is refused: the line
-`REFUSEE: <zone> ...` is printed, the exit code is 2, and nothing is created or posted, the valid zones of the
-same call included. A label is created only for a value of `zones`. No script removes a `zone:` label. Nothing
-is written without `--apply`; the labels to post are printed (`A POSER: #<n> zone:<zone>`), and
-`POSEE: ...` once posted. Every call to `gh` is an argument list, never a shell string: a zone is one argument
-and cannot change the command. The exit code is 1 when `gh` or the command fails or runs out of time. The
-standard library only.
+A zone outside the key `zones` given to `ticket` is refused as a whole: the line `REFUSEE: <zone> ...` is
+printed, the exit code is 2, and nothing is created or posted, the valid zones of the same call included.
+`pr` works file by file. A file is skipped, and left without a label, when `zone-command` prints a zone outside
+`zones` for it (the file keeps none of its zones, even a valid one it printed), exits non-zero, cannot run, or
+does not finish in `COMMAND_TIMEOUT_SECONDS` (a timeout is a failure of that file). Each skipped file is named by
+a line `IGNOREE: <path> : <reason>`; the labels of the other files are still posted. The exit code is then
+`SKIPPED_FILES` (3), whether some labels were posted or none, so that the caller can say it: 0 means every
+file was read, 3 that at least one was not. A label is created only for a value of `zones`, so a zone outside the
+list is never created. No script removes a `zone:` label. Nothing is written without `--apply`; the labels to post
+are printed (`A POSER: #<n> zone:<zone>`), and `POSEE: ...` once posted. Every call to `gh` is an argument list,
+never a shell string: a zone is one argument and cannot change the command. The exit code is 1 when `gh` fails
+(nothing more is posted), 2 for a key or a call the script cannot read (a `zone-command` without `{path}`, a
+line repeated, a zone refused by `ticket`). The standard library only.
 """
 
 from __future__ import annotations
@@ -58,6 +64,8 @@ PULLS = "repos/{owner}/{repo}/pulls"
 COMMAND_TIMEOUT_SECONDS = 30
 WRONG_CALL = 2
 FAILED = 1
+# `pr` read every file it could and left at least one without its label, named in an `IGNOREE:` line.
+SKIPPED_FILES = 3
 
 
 class ZoneError(ValueError):
@@ -180,25 +188,32 @@ def run_pr(args: argparse.Namespace, run: Runner) -> int:
     command_argv(template, "")  # the template is checked before any file is read
     listed = factory_slo.parse_stream(run(["gh", "api", "--paginate", f"{PULLS}/{args.number}/files"], root))
     paths = list(dict.fromkeys(str(item["filename"]) for item in listed if isinstance(item, dict) and "filename" in item))
-    found: dict[str, list[str]] = {}
+    found: list[str] = []
+    skipped = 0
     for path in paths:
-        for zone in zones_printed(command_argv(template, path), path, root):
-            found.setdefault(zone, []).append(path)
-    refused = [zone for zone in found if zone not in allowed]
-    for zone in refused:
-        print(
-            f"REFUSEE: {zone} : imprimée par `{COMMAND_KEY}` pour {', '.join(found[zone])}, "
-            f"hors de la clé `{ZONES_KEY}`, l'étiquette n'est pas créée"
-        )
-    if refused:
-        return WRONG_CALL
-    if not found:
+        try:
+            printed = zones_printed(command_argv(template, path), path, root)
+        except RuntimeError as error:
+            print(f"IGNOREE: {path} : {error}")
+            skipped += 1
+            continue
+        refused = [zone for zone in dict.fromkeys(printed) if zone not in allowed]
+        if refused:
+            print(
+                f"IGNOREE: {path} : `{COMMAND_KEY}` a imprimé {', '.join(refused)}, "
+                f"hors de la clé `{ZONES_KEY}`, l'étiquette n'est pas créée"
+            )
+            skipped += 1
+            continue
+        found.extend(printed)
+    zones = list(dict.fromkeys(found))
+    if zones:
+        item = factory_slo.parse_stream(run(["gh", "api", f"{ISSUES}/{args.number}"], root))
+        held = factory_slo.label_names(item[0]) if item and isinstance(item[0], dict) else set()
+        post_labels([zone for zone in zones if label_of(zone) not in held], args.number, args.apply, run, root)
+    elif not skipped:
         print(f"AUCUNE: #{args.number} : aucun fichier changé ne tombe dans une zone")
-        return 0
-    item = factory_slo.parse_stream(run(["gh", "api", f"{ISSUES}/{args.number}"], root))
-    held = factory_slo.label_names(item[0]) if item and isinstance(item[0], dict) else set()
-    post_labels([zone for zone in found if label_of(zone) not in held], args.number, args.apply, run, root)
-    return 0
+    return SKIPPED_FILES if skipped else 0
 
 
 def main(argv: list[str] | None = None, run: Runner | None = None) -> int:

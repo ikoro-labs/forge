@@ -213,33 +213,68 @@ class ThePullRequestGetsTheZonesOfItsRealFiles(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(gh.posted(), ["zone:hooks"])
 
-    def test_a77_a_zone_the_command_prints_outside_the_list_is_refused_and_nothing_is_created_or_posted(self) -> None:
-        """F-0003 A77: the command prints `hooks`, absent from `zones`: exit 2, the file and the zone are named, nothing is written."""
+    def test_a77_a_zone_outside_the_list_leaves_only_that_file_without_a_label_and_says_so(self) -> None:
+        """F-0003 A77: the command prints `hooks`, absent from `zones`, for one file: the other file keeps `zone:docs`, the file is named with its zone, `hooks` is never created, the code is 3."""
         gh = FakeGh(files=("docs/a.md", "plugins/forge/hooks/x.py"))
         with tempfile.TemporaryDirectory() as tmp:
             code, out = run_pr(Path(tmp), gh, quoted_python(CLASSIFY), "docs")
-        self.assertEqual(code, 2)
-        self.assertIn("REFUSEE: hooks", out)
-        self.assertIn("plugins/forge/hooks/x.py", out)
+        self.assertEqual(code, 3, out)
+        self.assertIn("IGNOREE: plugins/forge/hooks/x.py", out)
+        self.assertIn("hooks", out.split("IGNOREE: plugins/forge/hooks/x.py", 1)[1].splitlines()[0])
+        self.assertNotIn("docs/a.md :", out)
+        self.assertEqual(gh.created(), ["zone:docs"])
+        self.assertEqual(gh.posted(), ["zone:docs"])
+
+    def test_a77_a_file_whose_command_prints_a_valid_and_an_invalid_zone_gets_neither(self) -> None:
+        """F-0003 A77: one file printed `docs` and `hooks`, `hooks` outside the list: the label of THAT file is left out whole, so nothing is posted and the code is 3."""
+        both = quoted_python("print('docs'); print('hooks')")
+        gh = FakeGh(files=("a.py",))
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out = run_pr(Path(tmp), gh, both, "docs")
+        self.assertEqual(code, 3, out)
+        self.assertIn("IGNOREE: a.py", out)
         self.assertEqual(gh.created() + gh.posted(), [])
 
-    def test_a77_a_command_that_fails_posts_nothing(self) -> None:
-        """F-0003 A77: the command exits 1 on a file: the script exits 1 and writes no label."""
+    def test_a77_a_command_that_fails_on_one_file_leaves_only_that_file_without_a_label(self) -> None:
+        """F-0003 A77: the command exits 1 on `bad.md` only: `docs/a.md` still gets `zone:docs`, `bad.md` is named with the exit code, the code is 3."""
+        failing_on_bad = quoted_python("import sys; sys.exit(1) if 'bad' in sys.argv[1] else print('docs')")
+        gh = FakeGh(files=("bad.md", "docs/a.md"))
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out = run_pr(Path(tmp), gh, failing_on_bad, "docs")
+        self.assertEqual(code, 3, out)
+        self.assertIn("IGNOREE: bad.md", out)
+        self.assertIn("code 1", out.split("IGNOREE: bad.md", 1)[1].splitlines()[0])
+        self.assertEqual(gh.posted(), ["zone:docs"])
+
+    def test_a77_a_command_that_does_not_finish_in_time_leaves_only_that_file_without_a_label(self) -> None:
+        """F-0003 A77: the command sleeps past the timeout on `slow.md` only: that file is named as out of time, the other keeps its label, the code is 3."""
+        slow_on_slow = quoted_python("import sys, time; time.sleep(30) if 'slow' in sys.argv[1] else print('docs')")
+        gh = FakeGh(files=("slow.md", "docs/a.md"))
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(zone_labels, "COMMAND_TIMEOUT_SECONDS", 1):
+            code, out = run_pr(Path(tmp), gh, slow_on_slow, "docs")
+        self.assertEqual(code, 3, out)
+        self.assertIn("IGNOREE: slow.md", out)
+        self.assertIn("pas fini", out.split("IGNOREE: slow.md", 1)[1].splitlines()[0])
+        self.assertEqual(gh.posted(), ["zone:docs"])
+
+    def test_a77_when_every_file_is_skipped_nothing_is_posted_and_each_file_is_named(self) -> None:
+        """F-0003 A77: a command that fails on every file: no `gh` write, one `IGNOREE` line per file, the code is 3."""
         failing = quoted_python("import sys; sys.exit(1)")
-        gh = FakeGh(files=("docs/a.md",))
+        gh = FakeGh(files=("a.md", "b.md"))
         with tempfile.TemporaryDirectory() as tmp:
             code, out = run_pr(Path(tmp), gh, failing, "docs")
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 3, out)
+        self.assertEqual(out.count("IGNOREE: "), 2)
+        self.assertNotIn("AUCUNE", out, "files that were not read are not « in no zone »")
         self.assertEqual(gh.created() + gh.posted(), [])
 
-    def test_a77_a_command_that_does_not_finish_in_time_posts_nothing(self) -> None:
-        """F-0003 A77: the command sleeps past the timeout: the script exits 1 and writes no label."""
-        slow = quoted_python("import time; time.sleep(30)")
+    def test_a77_a_clean_run_exits_0_and_names_no_file(self) -> None:
+        """F-0003 A77: no file is skipped: the code stays 0 and no `IGNOREE` line is printed."""
         gh = FakeGh(files=("docs/a.md",))
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(zone_labels, "COMMAND_TIMEOUT_SECONDS", 1):
-            code, out = run_pr(Path(tmp), gh, slow, "docs")
-        self.assertEqual(code, 1, out)
-        self.assertEqual(gh.created() + gh.posted(), [])
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out = run_pr(Path(tmp), gh, quoted_python(CLASSIFY), "docs")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("IGNOREE", out)
 
     def test_a77_a_command_without_the_path_placeholder_fails(self) -> None:
         """F-0003 A77: a `zone-command` without `{path}` cannot classify a file: exit 2, no `gh` call."""
@@ -288,6 +323,14 @@ class TheFactoryRunsItAfterThePullRequestOpens(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, step)
 
+    def test_a77_feature_build_says_a_skipped_file_and_the_exit_3_in_the_ticket_comment(self) -> None:
+        """F-0003 A77: the step says that a file left out is named `IGNOREE`, that the code is 3, and that the other labels stay; it no longer says the whole call posts nothing."""
+        step = flat(FEATURE_BUILD.read_text(encoding="utf-8").split("- `RESULT: PR` :", 1)[1].split("- `RESULT: BLOCKED` :", 1)[0])
+        for phrase in ("`IGNOREE`", "sortie 3", "les étiquettes des autres fichiers", "se dit dans le commentaire du ticket"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, step)
+        self.assertNotIn("rien n'est posé", step)
+
     def test_a77_the_template_holds_the_zone_command_key_with_its_placeholder(self) -> None:
         """F-0003 A77: `templates/usine.md` has one `zone-command` line with `{path}`, and its paragraph says the path is one argument."""
         template = TEMPLATE.read_text(encoding="utf-8")
@@ -296,6 +339,14 @@ class TheFactoryRunsItAfterThePullRequestOpens(unittest.TestCase):
         self.assertIn("{path}", values[0])
         paragraph = flat(template.split(f"- `{COMMAND}` :", 1)[0].rstrip().rsplit("\n\n", 1)[-1])
         for phrase in (f"`{COMMAND}`", "un seul argument", "jamais par un shell"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, paragraph)
+
+    def test_a77_the_template_says_a_refused_zone_or_a_failure_leaves_only_that_file_unlabelled(self) -> None:
+        """F-0003 A77: the `zone-command` paragraph says the file keeps no label and is named, and that the other files' labels are posted."""
+        template = TEMPLATE.read_text(encoding="utf-8")
+        paragraph = flat(template.split(f"- `{COMMAND}` :", 1)[0].rstrip().rsplit("\n\n", 1)[-1])
+        for phrase in ("sans l'étiquette de ce fichier", "`IGNOREE`", "les autres fichiers gardent les leurs"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, paragraph)
 
@@ -411,11 +462,35 @@ class ThePageAndTheChangelogSayIt(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, section)
 
+    def test_a77_the_page_says_the_pull_request_is_labelled_file_by_file_and_the_exit_code_3(self) -> None:
+        """F-0003 A77: the section says that a refused zone, a failure or a timeout leaves only that file unlabelled, names the `IGNOREE` line and the code 3."""
+        section = flat(PAGE.read_text(encoding="utf-8")).split("## Les zones d'un ticket et d'une PR", 1)[1].split(" ## ", 1)[0]
+        for phrase in (
+            "fichier par fichier",
+            "`IGNOREE: <chemin> : <raison>`",
+            "sort alors en 3",
+            "les étiquettes des autres fichiers sont posées",
+            "qui compte comme un échec de ce fichier",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, section)
+        self.assertNotIn("sans rien poser", section)
+        self.assertNotIn("rien n'est posé, et l'étiquette", section)
+
     def test_a79_the_changelog_entry_names_the_keys_the_script_and_what_was_not_tried(self) -> None:
         """F-0003 A79: the unreleased entry of the CHANGELOG says what the two keys do, and that Windows was not run."""
         entries = re.split(r"^(?=## \[)", CHANGELOG.read_text(encoding="utf-8"), flags=re.MULTILINE)
         brought = [flat(entry) for entry in entries if f"`{ZONES}`" in entry and entry.startswith("## [")]
         self.assertTrue(brought, f"no entry of the CHANGELOG names the key `{ZONES}`")
         for phrase in (f"`{COMMAND}`", "`zone_labels.py`", "sans objet (clé `<nom>` absente)", "jamais créée", "Windows"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, brought[0])
+
+    def test_a77_the_changelog_says_the_pull_request_is_labelled_file_by_file(self) -> None:
+        """F-0003 A77: the unreleased entry says `zone_labels.py pr` skips a file, names it `IGNOREE`, exits 3, and that it corrects the first version of the script."""
+        entries = re.split(r"^(?=## \[)", CHANGELOG.read_text(encoding="utf-8"), flags=re.MULTILINE)
+        brought = [flat(entry) for entry in entries if f"`{ZONES}`" in entry and entry.startswith("## [")]
+        self.assertTrue(brought)
+        for phrase in ("fichier par fichier", "`IGNOREE: <chemin> : <raison>`", "code 3", "La première version du script refusait l'appel entier"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, brought[0])
