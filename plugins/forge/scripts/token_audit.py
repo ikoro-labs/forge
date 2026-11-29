@@ -20,6 +20,7 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -106,46 +107,74 @@ def _call(entry: dict, path: Path) -> Call:
     )
 
 
+def _collect(
+    path: Path,
+    replies: dict[tuple[str, str], Call],
+    wanted: Callable[[dict], bool],
+    kept: Callable[[Call], bool],
+) -> int:
+    """Add to `replies` those of one log that pass both filters; return the count of its unreadable lines."""
+    bad = 0
+    with path.open(encoding="utf-8", errors="replace") as lines:
+        for text in lines:
+            if not text.strip():
+                continue
+            try:
+                entry = json.loads(text)
+            except ValueError:
+                bad += 1
+                continue
+            if not isinstance(entry, dict) or entry.get("type") != "assistant" or not wanted(entry):
+                continue
+            try:
+                call = _call(entry, path)
+            except (KeyError, TypeError, ValueError, AttributeError):
+                bad += 1
+                continue
+            if not kept(call):
+                continue
+            key = (call.message, str(entry.get("requestId")))
+            # The line written at the end of the reply carries its whole output; keep it.
+            if key not in replies or call.final or not replies[key].final:
+                replies[key] = call
+    return bad
+
+
 def read_calls(
     config: Path, project: Path, since: datetime | None = None, until: datetime | None = None
 ) -> tuple[list[Call], int]:
     """The project's replies in [since, until), oldest first, and the count of unreadable lines."""
     root = os.path.normcase(os.path.normpath(os.path.abspath(project)))
+
+    def here(entry: dict) -> bool:
+        return isinstance(entry.get("cwd"), str) and _inside(entry["cwd"], root)
+
+    def in_period(call: Call) -> bool:
+        if call.model == SYNTHETIC or (since is not None and call.timestamp < since):
+            return False
+        return until is None or call.timestamp < until
+
     replies: dict[tuple[str, str], Call] = {}
     bad = 0
     for path in sorted((config / "projects").rglob("*.jsonl")):
         # A file last written before the period holds no line of it.
         if since is not None and path.stat().st_mtime < since.timestamp():
             continue
-        with path.open(encoding="utf-8", errors="replace") as lines:
-            for text in lines:
-                if not text.strip():
-                    continue
-                try:
-                    entry = json.loads(text)
-                except ValueError:
-                    bad += 1
-                    continue
-                if not isinstance(entry, dict) or entry.get("type") != "assistant":
-                    continue
-                if not isinstance(entry.get("cwd"), str) or not _inside(entry["cwd"], root):
-                    continue
-                try:
-                    call = _call(entry, path)
-                except (KeyError, TypeError, ValueError, AttributeError):
-                    bad += 1
-                    continue
-                if call.model == SYNTHETIC:
-                    continue
-                if since is not None and call.timestamp < since:
-                    continue
-                if until is not None and call.timestamp >= until:
-                    continue
-                key = (call.message, str(entry.get("requestId")))
-                # The line written at the end of the reply carries its whole output; keep it.
-                if key not in replies or call.final or not replies[key].final:
-                    replies[key] = call
+        bad += _collect(path, replies, here, in_period)
     return sorted(replies.values(), key=lambda call: call.timestamp), bad
+
+
+def read_agent(config: Path, agent: str) -> tuple[list[Call], int]:
+    """The replies of one agent, and the count of unreadable lines of its log.
+
+    The log is found by the id of the agent, whatever its session and its working folder. A reply
+    Claude Code wrote itself (`<synthetic>`) is kept: it says the log was read.
+    """
+    replies: dict[tuple[str, str], Call] = {}
+    bad = 0
+    for path in sorted((config / "projects").rglob(f"agent-{agent}.jsonl")):
+        bad += _collect(path, replies, lambda entry: True, lambda call: True)
+    return list(replies.values()), bad
 
 
 def summarize(calls: list[Call]) -> list[Row]:

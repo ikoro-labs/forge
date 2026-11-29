@@ -217,10 +217,12 @@ du même état sans le recalculer de mémoire. Si la commande échoue, la passat
 seuil comme à la demande ; aucun hook ne lit le corps de la passation, c'est donc une consigne et non
 une garde.
 
-`jetons_agents` porte les jetons d'agents par ticket (ticket #72, clé `ticket-budget`) : une liste
-d'éléments `- #n <rôle> <jetons>`, que `ticket_budget.py passation` imprime et que
-`ticket_budget.py reprendre` recharge, pour que le relais reprenne les sommes au lieu de repartir de
-zéro. Un nombre seul (`jetons_agents: 0`, les passations d'avant le budget) ne porte rien.
+`jetons_agents` porte les jetons d'agents par ticket (ticket #72, clé `ticket-budget`) et les agents
+de chaque PR (ticket #424, clé `pr-token-budget`) : une liste d'éléments `- #n <rôle> <jetons>` et
+`- PR #m <rôle> <identifiant d'agent>`, que `ticket_budget.py passation` imprime et que
+`ticket_budget.py reprendre` recharge, pour que le relais reprenne les sommes et les inscriptions au
+lieu de repartir de zéro. Les journaux que les inscriptions désignent restent sur le poste qui les a
+écrits. Un nombre seul (`jetons_agents: 0`, les passations d'avant le budget) ne porte rien.
 
 ### Les refus du relais
 

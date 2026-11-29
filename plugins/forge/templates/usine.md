@@ -19,9 +19,10 @@ relatifs à la racine du dépôt.
 
 ## Clés protégées : `docs/agents/usine-gardes.md`
 
-Trente clés bornent les pouvoirs de l'agent : `agent-autonomy`, `agent-token-command`, `agent-login`, `protected-path`,
+Trente et une clés bornent les pouvoirs de l'agent : `agent-autonomy`, `agent-token-command`, `agent-login`, `protected-path`,
 `gh-api-allow`, `owner-gesture`, `never-weaken`, `infra-hosts`, `infra-verify`, `pr-cap-raiser`,
-`ticket-pr-cap`, `ticket-pr-cap-since`, `ticket-pr-cap-exempt`, `ticket-pr-cap-small`, `ticket-budget`, `run-limits`,
+`ticket-pr-cap`, `ticket-pr-cap-since`, `ticket-pr-cap-exempt`, `ticket-pr-cap-small`, `ticket-budget`, `pr-token-budget`,
+`run-limits`,
 `e2e-run-limits`, `run-budget`,
 `budget-action`, `slo`, `accepting-human`, `validation-owner`, `validation-reviewer`, `pin-bump`,
 `readonly-agent`, `readonly-command`, `human-collections`, `dispatch-command`, `dispatch-relaunch-cap` et
@@ -213,6 +214,18 @@ lignes de la 1.25.0 (voir le `CHANGELOG.md`). La clé ne borne aucun pouvoir de 
 `usine.md`.
 
 - `ticket-size-max` : `<1000>`
+
+La durée au-delà de laquelle la part d'un ticket est coupée avant son lancement, en minutes du passage de
+`forge:coder`, un nombre entier au-dessus de 0 sur une seule ligne. `/forge:feature-design` écrit l'estimation de
+chaque ticket, et de chaque partie d'un ticket coupé, sur une ligne `Durée estimée : <n> min` ou
+`Durée estimée (partie k) : <n> min` ; `/forge:feature-build` la compare à la clé
+(`ticket_budget.py duree`) avant la prise du ticket. Une part estimée au-dessus est coupée en parties du même
+ticket (`Refs #n`), jamais en tickets nouveaux ; une part égale au seuil part. La durée est une estimation :
+rien ne mesure ici la durée réelle. Sans la clé `part-duration-max`, « sans objet (clé `part-duration-max`
+absente) » : aucune ligne n'est exigée, aucune part n'est coupée pour sa durée, et aucune valeur par défaut
+n'est devinée. La clé ne borne aucun pouvoir de l'agent : elle est libre, dans `usine.md`.
+
+- `part-duration-max` : `<20>`
 
 Les zones du projet, une zone par ligne : `/forge:feature-design` pose sur chaque ticket publié une étiquette
 `zone:<zone>` par zone qu'il touche, prise dans cette liste. Une zone hors de la liste est refusée, et
@@ -586,6 +599,18 @@ sur le ticket et sa PR. Une somme égale au plafond lance encore. Sans la clé, 
 nombre entier fait échouer le contrôle.
 
 - `ticket-budget` : `<300000>`
+
+Le plafond de jetons d'agents par PR, un nombre entier au-dessus de 0 sur une seule ligne. `forge:feature-build`
+et `forge:qc` inscrivent chaque agent lancé pour une PR et, avant chaque lancement,
+`ticket_budget.py pr-controle` somme dans les journaux de ces agents l'entrée, l'écriture de cache et la sortie ;
+la lecture de cache ne compte pas. Quand la somme dépasse ce nombre, plus aucun agent ne part pour la PR ni
+aucune partie de son ticket, la PR reste ouverte, un ACCEPT se fusionne, et le ticket et la PR reçoivent
+`needs-your-attention` ; une somme égale au plafond lance encore. Un agent inscrit dont le journal n'est pas
+lisible sur le poste arrête aussi les lancements. Sans la clé, « sans objet (clé `pr-token-budget` absente) » :
+aucun plafond, aucune valeur par défaut. Une valeur qui n'est pas un nombre entier au-dessus de 0, ou une clé
+répétée, fait échouer le contrôle.
+
+- `pr-token-budget` : `<1000000>`
 
 Le plafond de PR par ticket, un nombre entier au-dessus de 0 sur une seule ligne : `6` tant que les tickets
 ne sont pas dimensionnés à la découpe (ceux publiés avant que `forge:feature-design` en estime la taille),
