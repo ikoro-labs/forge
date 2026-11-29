@@ -13,6 +13,7 @@ guards' refusals does. The trace lives on the host.
 from __future__ import annotations
 
 import json
+import math
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,7 +26,7 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "tick": ("ready", "free", "launched", "reason"),
     "claim": ("ticket", "attempt"),
     "relaunch": ("ticket", "attempt"),
-    "end": ("ticket", "attempt", "code", "seconds"),
+    "end": ("ticket", "attempt", "code", "seconds", "cost_usd", "result"),
     "cap": ("ticket", "attempt"),
     "question": ("item", "case", "recommendation", "action"),
     "merge-grant": ("pr", "sha", "outcome"),
@@ -44,6 +45,8 @@ def trace_dir() -> Path:
 
 def _value(event: str, name: str, value: object) -> object | None:
     """What a field may carry, None when it may carry nothing."""
+    if name == "cost_usd":  # an amount, the one field that may hold a decimal number
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < math.inf else None
     if isinstance(value, bool) or not isinstance(value, (int, str)):
         return None
     allowed = CHOICES.get((event, name))

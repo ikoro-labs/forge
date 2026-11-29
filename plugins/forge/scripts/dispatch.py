@@ -66,7 +66,7 @@ import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import IO, Any, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
@@ -275,6 +275,23 @@ def spawn(argv: list[str], cwd: Path, env: Mapping[str, str], run: Run | None = 
     return int(said)
 
 
+def outcome(printed: IO[bytes]) -> dict[str, object]:
+    """The cost and the kind of the result a run printed as JSON (`--output-format json`), nothing from other output.
+
+    The object of `type` `result`, or with `--verbose` the last one of the list of messages. Which values of the two
+    the line keeps is the trace's own choice.
+    """
+    try:
+        printed.seek(0)
+        said = json.loads(printed.read())
+    except (OSError, ValueError, RecursionError, MemoryError):
+        return {}
+    for found in reversed(said if isinstance(said, list) else [said]):
+        if isinstance(found, dict) and found.get("type") == "result":
+            return {"cost_usd": found.get("total_cost_usd"), "result": found.get("subtype")}
+    return {}
+
+
 def watch(project: Path, number: int, attempt: int, argv: list[str], sleep: Callable[[float], None] = time.sleep) -> int:
     """`dispatch.py run`: start `argv` in the current folder, say its pid, wait for its end, then trace that end.
 
@@ -294,7 +311,8 @@ def watch(project: Path, number: int, attempt: int, argv: list[str], sleep: Call
             print(process.pid, flush=True)
         holds(root, str(number), sleep, process.pid)
         code = process.wait()
-        dispatch_trace.write("end", project, ticket=number, attempt=attempt, code=code, seconds=round(time.monotonic() - began))
+        seconds = round(time.monotonic() - began)
+        dispatch_trace.write("end", project, ticket=number, attempt=attempt, code=code, seconds=seconds, **outcome(printed))
     return DONE
 
 

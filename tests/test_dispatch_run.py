@@ -4,6 +4,7 @@ The criteria cited here (`#455 A<n>`) are those of the ticket, not those of the 
 on a temporary repository under a temporary HOME, with a stand-in `gh`; no agent and no `claude` is ever started.
 """
 
+import io
 import json
 import os
 import sys
@@ -11,11 +12,12 @@ import tempfile
 import time
 import unittest
 from collections.abc import Callable, Mapping
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
 import support  # noqa: F401  (puts the plugin's hooks and scripts on the import path)
-from dispatch import Run, spawn, terminate
+from dispatch import Run, spawn, terminate, watch
 from test_dispatch_claim import IDENTITY, ClaimCase, claimed
 from test_dispatch_tick import Gh, Launch, ticket, world
 from test_usine_guard_file import project
@@ -119,6 +121,57 @@ class EndLine(RunCase):
             self.assertEqual((code, gh.assignees(12), self.lock_file(where, 12).exists()), (1, [], False), err)
             self.assertIn("no-such-agent", err)
             self.assertEqual([line["event"] for line in self.trace()], ["tick"])
+
+
+def result(subtype: object = "success", cost: object = 0.4213, **more: object) -> dict:
+    """The object `claude -p --output-format json` prints at its end, with the fields the trace reads and its answer."""
+    return {"type": "result", "subtype": subtype, "is_error": subtype != "success", "total_cost_usd": cost, "result": "the answer", **more}
+
+
+class Printed(RunCase):
+    """`dispatch.watch`, the body of `dispatch.py run`, called here on a command that prints a given output."""
+
+    def line(self, output: bytes, code: int = 0) -> dict:
+        """The end line of a run that prints `output` and exits `code`, without the fields every end line has."""
+        script = self.folder / "agent.py"
+        script.write_text(f"import sys\nsys.stdout.buffer.write({output!r})\nsys.exit({code})\n", encoding="utf-8")
+        with project(world()) as where, redirect_stdout(io.StringIO()):
+            watch(where, 12, 1, [sys.executable, str(script)], sleep=lambda _: None)
+            [found] = self.trace()
+        self.assertEqual((found["event"], found["ticket"], found["attempt"], found["code"]), ("end", 12, 1, code), found)
+        self.assertIn("seconds", found)
+        return {name: value for name, value in found.items() if name not in ("date", "project", "event", "ticket", "attempt", "code", "seconds")}
+
+    def test_455_a3_a_json_result_adds_the_cost_in_usd_and_the_kind_of_result(self) -> None:
+        """F-0003, #455 A3: the object `result`, alone or last of the messages `--verbose` prints, whatever the exit code."""
+        messages = [{"type": "system", "subtype": "init"}, {"type": "assistant"}, result(cost=2), {"type": "system", "subtype": "late"}]
+        for name, output, code, expected in (
+            ("success", json.dumps(result()) + "\n", 0, {"cost_usd": 0.4213, "result": "success"}),
+            ("budget reached", json.dumps(result("error_max_budget_usd", 20.01)), 1, {"cost_usd": 20.01, "result": "error_max_budget_usd"}),
+            ("verbose", json.dumps(messages), 0, {"cost_usd": 2, "result": "success"}),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.line(output.encode("utf-8"), code), expected)
+
+    def test_455_a3_any_other_output_keeps_the_line_of_a2(self) -> None:
+        """F-0003, #455 A3: text, nothing, cut or foreign JSON, bytes that are no text: the same line, nothing added."""
+        whole = json.dumps(result())
+        for name, output in (
+            ("text", b"Done: the pull request is open.\n"), ("nothing", b""), ("cut", whole[:-3].encode()),
+            ("a line before", f"warning\n{whole}".encode()), ("a stream", f"{whole}\n{whole}\n".encode()),
+            ("another object", b'{"total_cost_usd": 3, "subtype": "success"}'), ("a number", b"12"),
+            ("messages without a result", b'[{"type": "assistant"}, 3]'), ("not UTF-8", b"\xff\xfe\x00{"),
+            ("nested too deep", b"[" * 200_000),
+        ):  # fmt: skip
+            with self.subTest(name):
+                self.assertEqual(self.line(output), {})
+
+    def test_455_a3_a_cost_that_is_no_amount_is_left_out(self) -> None:
+        """F-0003, #455 A3: `cost_usd` is a finite number, zero or above; anything else adds no cost, the kind stays."""
+        for cost in ("0.4", True, -1, float("nan"), float("inf"), None, [1], {"usd": 1}):
+            with self.subTest(cost=cost):
+                self.assertEqual(self.line(json.dumps(result(cost=cost)).encode()), {"result": "success"})
+        self.assertEqual(self.line(json.dumps(result(cost=0)).encode()), {"cost_usd": 0, "result": "success"})
 
 
 if __name__ == "__main__":
