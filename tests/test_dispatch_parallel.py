@@ -1,0 +1,129 @@
+"""F-0003 A63 to A66, C07, Q9 (ikoro-labs/forge#408, ticket 9): agents in parallel, one worktree and one zone each.
+
+`dispatch.main(["tick", project], run=gh, launch=launch, stop=stop)` gives each agent it launches its own linked
+worktree (`git worktree add --detach` from `origin/main`, named `forge-dispatch-<n>`, outside the `agent-*` prefix
+that the cleanup of finished agents owns), writes it in the lock and starts the agent there. The repository is a real
+temporary one, `gh` and `launch` stand-ins, HOME isolated, no CLAUDE_ or GIT_ variable of the session.
+"""
+
+import json
+import os
+import unittest
+from collections.abc import Mapping
+from pathlib import Path
+from unittest import mock
+
+import support  # noqa: F401  (puts the plugin's hooks and scripts on the import path)
+from test_dispatch_claim import ClaimCase
+from test_dispatch_tick import Gh, Launch, selected, ticket, world
+from test_usine_guard_file import git, project
+
+
+def zoned(number: int, *zones: str) -> dict:
+    return ticket(number, labels=("ready-for-agent", *(f"zone:{zone}" for zone in zones)))
+
+
+class Probing(Launch):
+    """A launch that notes whether its folder exists when called, may write a file in it, then answers or fails."""
+
+    def __init__(self, pid: int | None = None, fail: Exception | None = None, write: str | None = None) -> None:
+        super().__init__(pid, fail)
+        self.write = write
+        self.existed: list[bool] = []
+
+    def __call__(self, argv: list[str], cwd: Path, env: Mapping[str, str]) -> int:
+        self.existed.append(cwd.is_dir())
+        if self.write:
+            (cwd / self.write).write_text("work", encoding="utf-8")
+        return super().__call__(argv, cwd, env)
+
+
+class Worktrees(ClaimCase):
+    def home(self, where: Path) -> Path:
+        return where.parent / "home"
+
+    def lock_fields(self, where: Path, number: int | str) -> dict:
+        return json.loads(self.lock_file(where, number).read_text(encoding="utf-8"))
+
+    def test_a63_three_places_and_five_tickets_of_distinct_zones_launch_three_agents_in_three_worktrees(self) -> None:
+        """F-0003 A63: each agent starts in its own linked worktree at `origin/main`, and its lock records the path."""
+        with project(world(slots="3")) as where:
+            code, out, err, _ = self.tick(where, Gh([zoned(number, f"z{number}") for number in range(1, 6)]))
+            root, base = Path(os.path.realpath(where)), git(where, self.home(where), "rev-parse", "origin/main").strip()
+            folders = [call[1] for call in self.launch.calls]
+            self.assertEqual(code, 0, err)
+            self.assertEqual(selected(out), [1, 2, 3])
+            self.assertEqual(len(set(folders)), 3, "three distinct paths")
+            for number, folder in zip((1, 2, 3), folders):
+                self.assertNotEqual(folder, root)
+                self.assertTrue((folder / ".git").is_file(), "a linked worktree, not a copy")
+                self.assertEqual(git(folder, self.home(where), "rev-parse", "HEAD").strip(), base)
+                self.assertEqual(self.lock_fields(where, number)["worktree"], str(folder))
+                self.assertEqual(folder.name, f"forge-dispatch-{number}", "outside the `agent-*` prefix")
+                self.assertEqual(folder.parent, root / ".claude" / "worktrees")
+
+    def trees(self, where: Path) -> list[str]:
+        """The worktrees git lists for the project, the main checkout first."""
+        listing = git(where, self.home(where), "worktree", "list", "--porcelain")
+        return [line.removeprefix("worktree ") for line in listing.splitlines() if line.startswith("worktree ")]
+
+    def test_a63_a_claim_that_fails_removes_its_worktree_as_it_removes_its_claim(self) -> None:
+        """F-0003 A63, A46 (Q9): the tree exists when the agent starts, and is gone once the claim is undone, code 1."""
+        dead = self.dead_pid()
+        cases = {  # name: (gh, launch, the failure the tick names)
+            "label write fails": (Gh([ticket(12)], fail_on=("labels[]=",)), Probing(), "#12"),
+            "launch fails": (Gh([ticket(12)]), Probing(fail=OSError("no such program")), "no such program"),
+            "no start time": (Gh([ticket(12)]), Probing(pid=dead), "#12"),
+        }
+        for name, (gh, launch, text) in cases.items():
+            with self.subTest(name), project(world()) as where:
+                self.launch, self.stop = launch, mock.Mock()
+                code, out, err, _ = self.tick(where, gh)
+                self.assertEqual(code, 1, out)
+                self.assertIn(text, err)
+                self.assertEqual(self.trees(where), [os.path.realpath(where)], "only the main checkout is left")
+                self.assertFalse(self.lock_file(where, 12).exists())
+                self.assertEqual(launch.existed, [True] if name != "label write fails" else [])
+
+    def test_a63_a_tree_the_claim_did_not_make_is_reused_and_never_removed_by_its_undo(self) -> None:
+        """F-0003 A63 (Q9): an earlier launch's tree holds work; a new claim starts in it and a failed one leaves it."""
+        for fail in (None, OSError("no such program")):
+            with self.subTest(fail=fail), project(world()) as where:
+                folder = Path(os.path.realpath(where)) / ".claude" / "worktrees" / "forge-dispatch-12"
+                git(where, self.home(where), "worktree", "add", "-q", "--detach", str(folder), "origin/main")
+                (folder / "notes.txt").write_text("unpushed work", encoding="utf-8")
+                self.launch = Probing(pid=self.agent_pid(), fail=fail)
+                code, out, err, _ = self.tick(where, Gh([ticket(12)]))
+                self.assertEqual(code, 0 if fail is None else 1, out + err)
+                self.assertEqual([call[1] for call in self.launch.calls], [folder])
+                self.assertEqual((folder / "notes.txt").read_text(encoding="utf-8"), "unpushed work")
+                self.assertEqual(self.trees(where), [os.path.realpath(where), str(folder)])
+
+    def test_a63_a_tree_that_cannot_be_removed_is_named_and_the_rest_of_the_undo_still_runs(self) -> None:
+        """F-0003 A63, A46: the agent wrote a file before the launch failed; `git worktree remove` refuses, so the tree stays and is named."""
+        with project(world()) as where:
+            self.launch = Probing(fail=OSError("no such program"), write="partial.txt")
+            code, out, err, gh = self.tick(where, Gh([ticket(12)]))
+            folder = Path(os.path.realpath(where)) / ".claude" / "worktrees" / "forge-dispatch-12"
+            self.assertEqual(code, 1, out)
+            self.assertIn("l'arbre de travail", err)
+            self.assertIn("à retirer à la main", err)
+            self.assertTrue((folder / "partial.txt").exists(), "work an agent wrote is never destroyed")
+            self.assertEqual((gh.assignees(12), gh.labels(12)), ([], ["ready-for-agent"]), "the gh steps were undone")
+            self.assertFalse(self.lock_file(where, 12).exists())
+
+    def test_a63_a_worktree_that_git_cannot_make_is_a_failed_claim_before_any_gh_write(self) -> None:
+        """F-0003 A63, A46: a folder in the way, no tree, no assignee, no label, no launch, the lock released, code 1."""
+        with project(world()) as where:
+            folder = Path(os.path.realpath(where)) / ".claude" / "worktrees" / "forge-dispatch-12"
+            folder.mkdir(parents=True)
+            (folder / "in-the-way.txt").write_text("x", encoding="utf-8")
+            code, out, err, gh = self.tick(where, Gh([ticket(12)]))
+            self.assertEqual(code, 1, out)
+            self.assertIn("git worktree a échoué", err)
+            self.assertEqual((gh.writes(), self.launch.calls), ([], []))
+            self.assertFalse(self.lock_file(where, 12).exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

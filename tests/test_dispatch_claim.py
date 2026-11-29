@@ -108,7 +108,7 @@ class ClaimCase(TickCase):
 
 class Launching(ClaimCase):
     def test_a40_a_ready_ticket_is_claimed_then_launched_and_the_lock_names_the_agent(self) -> None:
-        """F-0003 A40 (launch), A51: claim, then the lock holds the agent; run from a linked worktree, it starts in the main checkout."""
+        """F-0003 A40 (launch), A51: claim, then the lock holds the agent; run from a linked worktree, it starts in its own worktree of the main checkout."""
         self.launch = Launch(pid=self.agent_pid())
         with project(world()) as where:
             git(where, Path(os.environ["HOME"]), "worktree", "add", "-q", str(where.parent / "linked"), "-b", "feat/y")
@@ -117,7 +117,7 @@ class Launching(ClaimCase):
             self.assertEqual(code, 0, err)
             self.assertEqual(gh.assignees(12), ["bot"], "no `agent-login`: the account of the token")
             self.assertIn("agent-claimed", gh.labels(12))
-            self.assertEqual([(call[0], call[1]) for call in self.launch.calls], [(["run-agent", "12"], Path(os.path.realpath(where)))])
+            self.assertEqual([(call[0], call[1]) for call in self.launch.calls], [(["run-agent", "12"], Path(os.path.realpath(where)) / ".claude" / "worktrees" / "forge-dispatch-12")])
             assert lock is not None
             self.assertEqual((lock.pid, lock.start, lock.name), (self.launch.pid, process_start(self.launch.pid), "forge-dispatch-12"))
         self.assertEqual(selected(out), [12])

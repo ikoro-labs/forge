@@ -86,6 +86,8 @@ READY = "ready-for-agent"
 NEEDS_INFO = "needs-info"
 DECIDERS = ("staff-engineer", "product-owner")
 CLAIMED = "agent-claimed"
+WORKTREE_PREFIX = "forge-dispatch-"  # the agent's name and its worktree's: outside `agent-*`, which the cleanup of finished agents owns
+GIT_TIMEOUT = 60
 ATTENTION = "needs-your-attention"
 ISSUES = "repos/{owner}/{repo}/issues"
 PULLS = "repos/{owner}/{repo}/pulls"
@@ -441,19 +443,37 @@ class Dispatcher:
         folder.mkdir(parents=True, exist_ok=True)
         return agent_identity.agent_env(self.config, os.environ, env_path=folder / f"{stem}.sh", project=self.root)
 
+    def git(self, *args: str, folder: Path | None = None) -> str:
+        """Run `git` in `folder` (the main checkout by default); OSError with its first words when it fails."""
+        done = subprocess.run(["git", *args], cwd=folder or self.root, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, timeout=GIT_TIMEOUT)  # a fixed argv: no shell
+        if done.returncode != 0:
+            raise OSError(f"git {args[0]} a échoué : {done.stderr.strip()[:200]}")
+        return done.stdout
+
+    def worktree(self, number: int | str) -> Path:
+        return self.root / ".claude" / "worktrees" / f"{WORKTREE_PREFIX}{number}"
+
+    def make_worktree(self, path: Path) -> bool:
+        """Give the agent its own linked worktree at `origin/main` (Q9); False when an earlier launch's tree is reused."""
+        if (path / ".git").is_file():
+            return False
+        self.git("worktree", "prune")  # a registered tree whose folder is gone would refuse the new one
+        self.git("worktree", "add", "--detach", str(path), usine.MAIN_REF)
+        return True
+
     def start(self, number: int, item: dict, relaunch: int | None) -> bool:
         """Claim ticket `number`, or relaunch it (`relaunch` is the number of this relaunch), and start its agent.
 
         False when the ticket is left alone (a command that cannot be filled, a lock another tick holds). A step
         that fails undoes the earlier ones and raises `Failure`.
         """
-        ticket, name = str(number), f"forge-dispatch-{number}"
+        ticket, name, folder = str(number), f"{WORKTREE_PREFIX}{number}", self.worktree(number)
         argv = self.command(number, item, name)
         if argv is None:
             return False
         try:
             env = self.environment(ticket)
-            agent_lock.claim(self.root, ticket, os.getpid(), name)
+            agent_lock.claim(self.root, ticket, os.getpid(), name, worktree=str(folder))
         except agent_lock.LockHeld as held:
             print(f"CLAIM: #{number} laissé : {held}")
             return False
@@ -462,6 +482,8 @@ class Dispatcher:
         done: list[tuple[str, Callable[[], str]]] = []
         pid: int | None = None
         try:
+            if self.make_worktree(folder):
+                done.append(("l'arbre de travail", lambda: self.git("worktree", "remove", str(folder))))
             if relaunch is None:
                 login = self.login()
                 answer = self.write("POST", f"{number}/assignees", f"assignees[]={login}")
@@ -473,7 +495,7 @@ class Dispatcher:
             else:
                 text = f"{MARKER.format(relaunch)}\nforge-dispatch: the agent of this ticket died; relaunch {relaunch}, from its branch and its PR."
                 self.write("POST", f"{number}/comments", f"body={text}")
-            pid = self.launch(argv, self.root, env)
+            pid = self.launch(argv, folder, env)
             started = handoff_header.process_start(pid)
             if not started:
                 raise OSError(f"le pid {pid} a déjà disparu, sans heure de départ")
@@ -499,7 +521,7 @@ class Dispatcher:
         for what, step in reversed(done):
             try:
                 step()
-            except (RuntimeError, ValueError):
+            except (RuntimeError, ValueError, OSError):
                 left.append(what)
         if not keep_lock:
             try:
