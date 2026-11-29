@@ -288,6 +288,16 @@ class Zones(Base):
             _, out, err, _ = self.tick(where, Gh([zoned(10, "hooks"), zoned(11, "h")]))  # a string is no list of zones, never its letters
             self.assertEqual(selected(out), [10, 11], err)
 
+    def test_c07_a_lock_file_that_holds_no_object_is_an_unreadable_lock_and_the_tick_goes_on(self) -> None:
+        """F-0003 C07: `[]` on a ticket's lock leaves that ticket alone (an unreadable lock is a tick on it) and holds no zone, no traceback."""
+        for text in ("[]", "1", '"x"', "null"):
+            with self.subTest(text=text), project(world(slots="3")) as where:
+                self.put_lock(where, 12, text=text)
+                code, out, err, _ = self.tick(where, Gh([zoned(12, "ui"), zoned(13, "ui")]))
+                self.assertEqual((code, selected(out)), (0, [13]), err)
+                self.assertIn("#12 laissé", out)
+                self.assertNotIn("Traceback", err)
+
     def test_c07_a_relaunch_waits_while_its_zone_is_held_and_posts_no_marker(self) -> None:
         """F-0003 C07, A52: a dead agent whose zone another live agent holds is not relaunched yet, so no comment is posted."""
         with project(world(cap="3")) as where:

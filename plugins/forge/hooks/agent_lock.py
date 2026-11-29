@@ -73,6 +73,8 @@ def parse(raw: bytes) -> Lock | None:
     """The lock that `raw` holds, None when it cannot be read."""
     try:
         fields = json.loads(raw.decode("utf-8"))
+        if not isinstance(fields, dict):
+            return None  # valid JSON that is no object (`[]`, `1`, `"x"`, `null`) is no lock
         zones = fields.get("zones")
         return Lock(
             str(fields["ticket"]), int(fields["pid"]), str(fields.get("start") or ""), str(fields.get("name") or ""),

@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 import support  # noqa: F401  (puts the plugin's hooks and scripts on the import path)
-from agent_lock import occupied
+from agent_lock import held, occupied, parse, status
 from handoff_header import process_start
 
 
@@ -74,6 +74,14 @@ class OccupiedPlaces(unittest.TestCase):
         self.lock("11", os.getpid())
         self.lock("q-12", os.getpid())
         self.assertEqual(occupied(self.repo), 1)
+
+    def test_c07_a_lock_that_holds_no_object_is_unreadable_not_a_crash(self) -> None:
+        """F-0003 C07: `[]`, `1`, `"x"` and `null` are valid JSON, not a lock: `parse` says None, and nothing that reads one raises."""
+        for text in ("[]", "1", '"x"', "null"):
+            with self.subTest(text=text):
+                self.assertIsNone(parse(text.encode()))
+                self.lock("11", os.getpid(), text=text)
+                self.assertEqual((held(self.repo), status(self.repo, "11"), occupied(self.repo)), ([], "unreadable", 1))
 
     def test_c07_the_locks_of_another_project_are_not_counted(self) -> None:
         """F-0003 A41 (C07): the places are the project's own."""
