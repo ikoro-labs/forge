@@ -153,10 +153,24 @@ passage (étape 4). Par défaut : 5 tickets, 3 coders, 6 heures et 3 000 000 jet
    comme pour un `DECIDED` de l'étape 2. `remind-human` (`RESERVED`, `DOMAIN`, `TECHNICAL`, une
    décision sans source ou irréversible) : il poste le rappel et pose `needs-your-attention`, la
    décision reste à l'humain, et tu ne la prends ni ne la contournes. Une ligne `ECHUE:` d'un ticket ou
-   d'une PR arrêté sur le budget d'une PR (commentaire `BUDGET-PR depasse`, étape 4) ne va à aucun décideur
+   d'une PR arrêté sur le budget d'une PR (commentaire `BUDGET-PR depasse`, étape 4), ou d'un ticket signalé
+   inactif par le répartiteur (commentaire `forge-dispatch: no activity`) ou de l'issue qui porte l'alerte
+   d'usage (commentaire `forge (usage_alert):`), ne va à aucun décideur
    et ne relance aucun coder : l'arrêt est à l'humain, nomme-le dans le compte rendu. Une ligne `NON DATEE` n'est pas
    traitée : nomme-la dans le compte rendu. Chaque décision par défaut et chaque rappel relance le
    délai de la question. Aucune question n'arrête le passage.
+
+10. **L'usage de la semaine.** Au début du passage et après chaque fusion (étape 3), lance
+
+   ```
+   uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/scripts/usage_alert.py" <projet> <suivi>
+   ```
+
+   Il lit l'usage hebdomadaire du compte (`claude -p /usage`, 20 s au plus) et le compare à la clé
+   `weekly-usage-alert`. Au seuil, il pose `needs-your-attention` et un commentaire sur l'issue de suivi, une
+   fois par semaine. Il n'arrête rien, quel que soit son code : 0 sous le seuil, 1 seuil atteint, 2 clé ou appel
+   illisible, 3 usage non lu. Sa ligne entre au compte rendu (étape 6), « sans objet (clé `weekly-usage-alert`
+   absente) » et `Weekly usage unread` compris.
 
 ## 1. L'état des tickets
 
@@ -445,7 +459,7 @@ Après `/forge:qc` :
 - **Après chaque fusion**, relance
   `uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/scripts/question_delay.py" due <projet>`
   (l'étape 0.9) et traite chaque ligne `ECHUE:` comme là : la revue et la fusion ont pris du temps, et une question a pu
-  passer le délai pendant ce temps.
+  passer le délai pendant ce temps. Relance aussi `usage_alert.py` (étape 0.10).
 
 Une fusion déplace la base : les autres PR de la file passeront par 3.1. Elle peut aussi débloquer
 des tickets : passe par l'étape 3 bis (la revue de bout en bout), relis l'étape 1, puis retourne à
@@ -630,7 +644,8 @@ Puis, pour chaque incident du passage, la revue que `forge:incident` a écrite (
 de correctif), ou « sans objet (clé `incident-dir` absente) » ; la durée du passage et ses jetons
 d'agents, qui calibrent les plafonds ; la **raison de l'arrêt**, en une ligne (plafond atteint et lequel, pause, reprise épuisée, remise à jour
 impossible, acceptation attendue, tickets humains restants) ; les questions passées à l'arbitre de
-domaine et les tickets `ready-for-human` ou `needs-info` ; chaque clé de `docs/agents/usine.md`
+domaine et les tickets `ready-for-human` ou `needs-info` ; la dernière ligne d'usage de la semaine
+(étape 0.10), `Weekly usage unread` compris ; chaque clé de `docs/agents/usine.md`
 trouvée absente ; les actions actives du budget d'erreur et les tickets qui attendent sous un gel ;
 et **ce que le décideur doit faire**, jamais répondre à une question : faire un
 geste qu'aucun agent ne peut faire sur un ticket `ready-for-human` en le nommant, taper

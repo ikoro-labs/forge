@@ -24,6 +24,11 @@ A comment with the marker `<!-- forge-dispatch relaunch <n> -->` is posted befor
 comments, it keeps no state. At `dispatch-relaunch-cap` the ticket loses `agent-claimed` and its assignee and gains
 `needs-your-attention`; without the key it gains the label alone, and nothing is relaunched.
 
+A claimed ticket the tick does not resume (a live agent, an unreadable lock, or no lock and another assignee) is
+alerted once its last activity on GitHub (the `updated_at` of the ticket and of the PRs that cite it) is as old as
+`project-idle-max`: one comment, then `needs-your-attention`. Nothing is stopped or unclaimed; the label silences
+the next ticks and holds a relaunch. The alerts come after the launches and the questions.
+
 Then the tick has the oldest due question of an agent decided (part 8c, A58, A60 to A62), one per tick, under the lock
 `q-<n>` and no place: a detached `dispatch.py question` runs the decider under `run-limits`, then applies its verdict.
 Last, the tick removes the worktree of each closed ticket that no agent holds, is clean and has its commit pushed
@@ -36,6 +41,8 @@ repeated, empty or unreadable exits 2 and names it, without quoting a command. `
 `origin/main` too: absent, repeated or other than `on`, no agent is launched and the line says why.
 `dispatch-relaunch-cap` (an integer, absent allowed) is read as the others. `agent-login` and
 `agent-token-command`, when either is there, give each agent the environment of the App (`agent_identity`).
+`project-idle-max` (a delay; absent, no ticket is alerted) that cannot be read makes the tick exit 2 after it has
+launched.
 
 Exit codes. 0: the tick is done, or has nothing to do (a key absent, autonomy closed, the factory paused).
 1: a `gh` call failed, or a claim was undone. 2: a key or the identity cannot be read, or the guard file git
@@ -87,6 +94,8 @@ TICK_KEY = "dispatch-tick"
 COMMAND_KEY = "dispatch-command"
 SLOTS_KEY = "agent-slots"
 CAP_KEY = "dispatch-relaunch-cap"
+IDLE_KEY = "project-idle-max"
+NOT_RESUMED = {"alive": "agent running", "unreadable": "lock unreadable", "absent": "no dispatcher lock"}
 AUTONOMY_KEY = "agent-autonomy"
 READY = "ready-for-agent"
 NEEDS_INFO = "needs-info"
@@ -423,6 +432,7 @@ class Dispatcher:
         self.root = Path(handoff_header.main_checkout_path(project))
         self.config, self.keys, self.run_gh, self.launch, self.stop = config, keys, run, launch, stop
         self.started: list[int] = []
+        self.unresumed: list[tuple[dict, str]] = []  # the claimed tickets left alone, and why
         self._login: str | None = None
         self._pulls: list[dict] | None = None
 
@@ -585,6 +595,51 @@ class Dispatcher:
             self._pulls = question_delay.gh_list(self.run_gh, self.project, f"{PULLS}?state=all&per_page=100")
         return [pull for pull in self._pulls if str(number) in guard_pr_cap.cited(str(pull.get("body") or ""))]
 
+    def over(self, number: int) -> str | None:
+        """Why a claimed ticket is out of the tick's hands: a merged PR closes it, or an open PR waits for a human."""
+        for pull in self.pulls_of(number):
+            if pull.get("merged_at") and str(number) in guard_pr_cap.CLOSING.findall(str(pull.get("body") or "")):
+                return f"la PR #{pull.get('number')} qui le ferme est fusionnée"
+            if pull.get("state") == "open" and ATTENTION in question_delay.label_names(pull):
+                return f"la PR #{pull.get('number')} attend un humain (`{ATTENTION}`)"
+        return None
+
+    def alert(self, item: dict, why: str, now: datetime, delay: timedelta) -> None:
+        """One comment, then the label, on a ticket idle for `delay`; nothing is stopped or unclaimed.
+
+        The comment comes first: a label GitHub refuses leaves a ticket the next stall alerts again, never a label
+        without its reason. The PRs are read for a ticket that is itself old, and only then.
+        """
+        number, last = item["number"], question_delay.instant(item.get("updated_at"))
+        if last is None or now - last < delay or self.over(number):
+            return
+        moved = (question_delay.instant(pull.get("updated_at")) for pull in self.pulls_of(number))
+        last = max([last, *(found for found in moved if found is not None)])
+        if now - last < delay:
+            return
+        minutes = int((now - last).total_seconds() // 60)
+        text = f"forge-dispatch: no activity for {minutes} min. Not resumed: {why}. Nothing stopped. No relaunch while {ATTENTION} is set."
+        self.write("POST", f"{number}/comments", f"body={text}")
+        self.write("POST", f"{number}/labels", f"labels[]={ATTENTION}")
+        print(f"INACTIF: #{number} : aucune activité depuis {minutes} min ({why}), signalé par `{ATTENTION}`")
+
+    def idle(self, now: datetime) -> int:
+        """Alert the tickets left alone without activity for `project-idle-max`; the exit code (2: the key cannot be read)."""
+        values = self.config.get(IDLE_KEY, [])
+        if not values:
+            print(f"TICK: sans objet (clé `{IDLE_KEY}` absente) : aucun ticket inactif n'est signalé")
+            return DONE
+        delay = question_delay.parse_delay(values[0]) if len(values) == 1 else None
+        if delay is None:
+            print(f"TICK: clé illisible : clé `{IDLE_KEY}` : une seule ligne attendue, un nombre au-dessus de 0 suivi de `min`, `h` ou `j`", file=sys.stderr)
+            return UNREADABLE
+        try:
+            for item, why in self.unresumed:
+                self.alert(item, why, now, delay)
+        except (RuntimeError, ValueError) as error:
+            raise Failure(f"gh en échec : {error}") from error
+        return DONE
+
     def relaunches_of(self, number: int) -> int:
         """The relaunches already made for ticket `number`: its comments that carry the marker (C08, G6)."""
         comments = question_delay.gh_list(self.run_gh, self.project, f"{ISSUES}/{number}/comments?per_page=100")
@@ -606,15 +661,11 @@ class Dispatcher:
         assignees = [str(who.get("login", "")).lower() for who in item.get("assignees") or [] if isinstance(who, dict)]
         agent = [line.strip().lower() for line in self.config.get(agent_identity.LOGIN_KEY, [])]
         if state in ("alive", "unreadable") or (state == "absent" and not set(agent) & set(assignees)):
+            self.unresumed.append((item, NOT_RESUMED[state]))
             return None
-        for pull in self.pulls_of(number):
-            labels = question_delay.label_names(pull)
-            if pull.get("merged_at") and str(number) in guard_pr_cap.CLOSING.findall(str(pull.get("body") or "")):
-                print(f"RELANCE: #{number} laissé : la PR #{pull.get('number')} qui le ferme est fusionnée")
-                return None
-            if pull.get("state") == "open" and ATTENTION in labels:
-                print(f"RELANCE: #{number} laissé : la PR #{pull.get('number')} attend un humain (`{ATTENTION}`)")
-                return None
+        if over := self.over(number):
+            print(f"RELANCE: #{number} laissé : {over}")
+            return None
         made = self.relaunches_of(number)
         cap = self.keys.cap
         if cap is None:
@@ -802,9 +853,11 @@ def tick(project: Path, run: Runner, launch: Launcher, stop: Stopper, now: datet
     boss = Dispatcher(project, config, keys, run, launch, stop)
     free = max(slots - agent_lock.occupied(boss.root), 0)
     code, reason = DONE, None
+    now = now or datetime.now(timezone.utc)
     try:
         boss.run(ordered, items, claimed, free)
-        code = boss.questions(now or datetime.now(timezone.utc))
+        code = boss.questions(now)
+        code = boss.idle(now) or code
         boss.sweep()
     except Failure as failure:
         print(f"TICK: {failure}", file=sys.stderr)

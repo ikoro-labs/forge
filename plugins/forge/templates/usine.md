@@ -726,6 +726,25 @@ code 0, et le projet garde la session longue. Une ligne répétée ou un délai 
 
 - `dispatch-tick` : `<5 min>`
 
+La durée sans activité au bout de laquelle le tick signale un ticket revendiqué qu'il ne reprend pas (agent
+vivant, verrou illisible, ou aucun verrou et un assigné qui n'est pas `agent-login`) : un nombre au-dessus de 0
+suivi de `min`, `h` ou `j`, sur une ligne. L'activité est la dernière mise à jour, sur GitHub, du ticket ou d'une
+PR qui le cite : une poussée sur une branche sans PR ne compte pas. Le tick poste un commentaire et pose
+`needs-your-attention`, sans rien arrêter. Sans la clé `project-idle-max`, « sans objet (clé `project-idle-max`
+absente) » : aucun ticket n'est signalé. Une ligne répétée ou un délai illisible fait sortir le tick en code 2,
+après ses lancements.
+
+- `project-idle-max` : `<30 min>`
+
+Le seuil d'usage hebdomadaire du compte, un entier de 1 à 100 (un pourcentage), sur une ligne.
+`scripts/usage_alert.py <projet> <issue de suivi>`, que `forge:feature-build` lance au début du passage et après
+chaque fusion, lit la ligne « tous les modèles » de la semaine que `claude -p /usage` imprime, sans appel de
+modèle. Au seuil, il pose `needs-your-attention` et un commentaire sur l'issue de suivi, une fois par semaine, et
+ne bloque rien. Sans la clé `weekly-usage-alert`, « sans objet (clé `weekly-usage-alert` absente) » : l'usage
+n'est pas lu, aucun seuil n'est deviné.
+
+- `weekly-usage-alert` : `<80>`
+
 Les sessions voisines à consulter avant de proposer un levier (une amélioration, une optimisation, une
 suite), une par ligne. `guard_ticket_budget` refuse un ticket dont le corps porte une ligne `Lever:` sans
 ligne `Peers:` qui nomme chacune de ces sessions (un nom entier, pas un morceau de mot), ou sans ligne
