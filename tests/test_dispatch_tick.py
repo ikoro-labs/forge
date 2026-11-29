@@ -186,5 +186,36 @@ class AutonomyClosed(TickCase):
         self.assert_closed(world(autonomy="off"), in_tree={GUARD_PATH: world(autonomy="on")[GUARD_PATH]})
 
 
+class Paused(TickCase):
+    def assert_paused(self, text: str | None, fragment: str) -> None:
+        with project(world()) as where:
+            switch = where / ".claude" / "PAUSED"
+            switch.parent.mkdir(parents=True)
+            if text is None:
+                switch.mkdir()  # a switch that exists and cannot be read as a file
+            else:
+                switch.write_text(text, encoding="utf-8")
+            code, out, err, gh = self.tick(where)
+            trace = self.trace()
+        self.assertEqual(code, 0, err)
+        self.assertIn("aucun agent lancé", out)
+        self.assertIn(fragment, out)
+        self.assertEqual(gh.calls, [])
+        self.assertEqual([(line["event"], line.get("reason"), line["launched"]) for line in trace], [("tick", "paused", 0)])
+        self.assertNotIn("CI down", json.dumps(trace), "the text of the file stays out of the trace (T10)")
+
+    def test_a45_a_paused_project_launches_nothing_and_cites_the_reason_of_the_file(self) -> None:
+        """F-0003 A45: `.claude/PAUSED` present: the text of the file is the reason."""
+        self.assert_paused("CI down since 09:00\n", ".claude/PAUSED : CI down since 09:00")
+
+    def test_a45_an_empty_switch_still_pauses_and_says_no_reason_was_written(self) -> None:
+        """F-0003 A45: the file alone pauses."""
+        self.assert_paused("", "aucune raison écrite")
+
+    def test_a45_a_switch_that_cannot_be_read_pauses(self) -> None:
+        """F-0003 A45: the prudent side, as the pause guard has it."""
+        self.assert_paused(None, "illisible")
+
+
 if __name__ == "__main__":
     unittest.main()

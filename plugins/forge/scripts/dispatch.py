@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
 
 import dispatch_trace  # noqa: E402  the trace line of an event
 import factory_slo  # noqa: E402  its `gh` runner
+import guard_pause  # noqa: E402  the path of the pause switch
 import question_delay  # noqa: E402  its reader of a delay
 import usine  # noqa: E402  the reader of the keys
 
@@ -95,6 +96,21 @@ def autonomy_closed(config: dict[str, list[str]]) -> str | None:
     return None
 
 
+def pause_reason(project: Path) -> str | None:
+    """The text of `.claude/PAUSED` (the reason the file gives), None when the project is not paused.
+
+    A switch that exists and cannot be read pauses all the same, the prudent side the pause guard keeps.
+    """
+    switch = project.joinpath(*guard_pause.SWITCH)
+    try:
+        text = switch.read_text(encoding="utf-8", errors="replace").strip()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return "le fichier existe mais est illisible"
+    return text or "aucune raison écrite"
+
+
 def finish(project: Path, reason: str) -> int:
     """The trace line of a tick that stops before any selection, and its code."""
     dispatch_trace.write("tick", project, launched=0, reason=reason)
@@ -121,6 +137,10 @@ def tick(project: Path, run: Runner) -> int:
     if closed is not None:
         print(f"TICK: aucun agent lancé : {closed}")
         return finish(project, "autonomy")
+    paused = pause_reason(project)
+    if paused is not None:
+        print(f"TICK: aucun agent lancé : l'usine est en pause (.claude/PAUSED : {paused})")
+        return finish(project, "paused")
     return DONE
 
 
