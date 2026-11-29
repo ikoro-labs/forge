@@ -1,4 +1,4 @@
-"""The dispatcher's tick (F-0003 A40 to A46, A51 to A56, A58, A60 to A62, parts 8a to 8c of the dispatcher).
+"""The dispatcher's tick (F-0003 A40 to A46, A51 to A56, A58, A60 to A66, parts 8a to 8c and ticket 9 of the dispatcher).
 
     python dispatch.py tick <project>
 
@@ -8,12 +8,15 @@ it), `.claude/PAUSED`, the ready tickets and the claimed ones of GitHub, and the
 free. For each ticket it launches, in the order of `factory_slo.py queue`, it claims the ticket and starts one
 agent by `dispatch-command`, without waiting for it; then it writes one trace line (`dispatch_trace.py`).
 
-The claim has three holds, taken in this order: the local lock (`agent_lock.claim`, with the pid of the tick), the
-assignee (`agent-login`, else the account of the token) and the `agent-claimed` label. Once the agent runs, its pid
+The claim has four holds, taken in this order: the local lock (`agent_lock.claim`, with the pid of the tick, the
+zones of the ticket and the path of its worktree), the worktree (`git worktree add --detach` at `origin/main`, under
+`.claude/worktrees/forge-dispatch-<n>`, where the agent starts; a tree an earlier launch left is reused), the assignee
+(`agent-login`, else the account of the token) and the `agent-claimed` label. Once the agent runs, its pid
 and start time are written over the lock (`agent_lock.attach`) and one trace line says `claim`. A step that fails
-undoes the earlier ones in reverse order (the label, the assignee, then the lock), stops the tick with code 1 and
+undoes the earlier ones in reverse order (the label, the assignee, the worktree it made, then the lock), stops the tick with code 1 and
 launches nothing more; a step of the undo that fails is named on the error output, and the others still run. A
-lock held by a live process, or unreadable, is a ticket another tick is on: it is left alone.
+lock held by a live process, or unreadable, is a ticket another tick is on: it is left alone, and so is a ticket
+whose `zone:<zone>` label names a zone a live agent holds (`ZONE:` line, C07): it waits, takes no place and no lock.
 
 A claimed ticket whose agent is dead (a dead lock, or none while the assignee is `agent-login`) is relaunched from its
 branch and its PR, unless a PR that closes it is merged or its open PR waits for a human (`needs-your-attention`).
@@ -23,6 +26,8 @@ comments, it keeps no state. At `dispatch-relaunch-cap` the ticket loses `agent-
 
 Then the tick has the oldest due question of an agent decided (part 8c, A58, A60 to A62), one per tick, under the lock
 `q-<n>` and no place: a detached `dispatch.py question` runs the decider under `run-limits`, then applies its verdict.
+Last, the tick removes the worktree of each closed ticket that no agent holds, is clean and has its commit pushed
+(Q9); one that fails a condition stays, and an `ARBRE:` line says why.
 
 The keys. `dispatch-tick` (a delay, in the units of `question-default-delay`; the host's timer reads its
 value, the tick reads that it is there), `dispatch-command` and `agent-slots` (an integer above zero). A key

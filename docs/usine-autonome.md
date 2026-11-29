@@ -586,7 +586,8 @@ silence, une trace perdue ne fait pas échouer la passe. Une clé illisible (cod
 liste des raisons n'a pas de valeur pour elle.
 
 **Ce qui n'est pas dans cette partie.** La revendication et le lancement (partie 8b, section suivante), les questions échues
-(partie 8c, section « Les questions échues ») et les zones (ticket 10).
+(partie 8c, section « Les questions échues ») et, pour les agents en parallèle, les zones et l'arbre de travail (ticket 9,
+section « Les agents en parallèle »).
 
 **Ce qui a été essayé.** Le tick avec un `gh` simulé injecté, puis comme processus avec un faux `gh` en tête du
 `PATH`, sous Linux, sur un vrai dépôt temporaire dont `origin/main` est posé à la main. Le champ
@@ -606,12 +607,11 @@ jeton du tick), l'étiquette `agent-claimed`. Un verrou vivant ou illisible est 
 il est laissé, et le tick prend le suivant.
 
 **Le lancement.** `dispatch-command`, avec `{feature}` (la ligne `Feature: F-NNNN` du ticket), `{ticket}` et `{name}`
-(`forge-dispatch-<n>`), est lancée dans la copie principale du dépôt, détachée du tick. Avec `agent-login` ou
+(`forge-dispatch-<n>`), est lancée dans l'arbre de travail de l'agent (section « Les agents en parallèle »), détachée du tick. Avec `agent-login` ou
 `agent-token-command`, l'agent reçoit l'environnement de l'App, bâti avant la revendication : une identité qui ne se
-bâtit pas ne revendique rien (code 2). Le pid de l'agent est écrit sur le verrou (`agent_lock.attach`). Son arbre de
-travail vient du ticket 9 : le champ `worktree` de la trace reste vide.
+bâtit pas ne revendique rien (code 2). Le pid de l'agent est écrit sur le verrou (`agent_lock.attach`).
 
-**Défaire.** Une prise qui échoue défait les précédentes en ordre inverse (étiquette, assigné, verrou), arrête l'agent
+**Défaire.** Une prise qui échoue défait les précédentes en ordre inverse (étiquette, assigné, arbre de travail, verrou), arrête l'agent
 déjà parti et le tick en code 1 ; un assigné que GitHub ignore en silence compte pour un échec. Le défaire ne retire que
 ce que le tick a posé : celui d'une relance laisse le verrou, que le tick suivant lit mort et compte. S'il échoue par
 `gh`, les autres étapes continuent, le verrou est libéré, la sortie d'erreur nomme ce qui reste à retirer à la main, et
@@ -663,3 +663,59 @@ lancé, le code reste 0. `question_delay.apply` écrit la ligne `question` (A61)
 **Essayé, pas essayé.** Sous Linux, avec un `gh`, un lanceur et un décideur injectés, puis un faux `gh` et un faux `claude` sur le
 `PATH`. Pas essayé : un vrai `claude`, `forge:product-owner`, un vrai `gh`, Windows. Lacunes : un tick tué entre le lancement et
 l'écriture du pid laisse le coureur attendre en vain ; question, décision par défaut, agent, nouvelle question n'est pas borné.
+
+## Les agents en parallèle (ticket 9)
+
+Le tick lance jusqu'à `agent-slots` agents à la fois, chacun dans son arbre de travail, une zone à la fois, et une seule
+relecture `forge:qc` tourne par projet. `agent-slots` qui n'est pas un entier au-dessus de 0 (A66) était déjà lu par la
+partie a : le tick sort en code 2, cite la valeur fautive (`` clé `agent-slots` : `<valeur>` n'est pas un entier supérieur à 0 ``)
+et ne lance, ne verrouille ni ne crée rien ; ce ticket n'y change rien et en garde la preuve.
+
+**L'arbre de travail (A63, Q9).** Une fois le verrou pris et avant toute écriture de `gh`, le tick lance
+`git worktree add --detach <copie principale>/.claude/worktrees/forge-dispatch-<n> refs/remotes/origin/main`, écrit ce chemin
+dans le champ `worktree` du verrou et lance l'agent dedans. Le nom n'a pas le préfixe `agent-*` : ces arbres sont ceux que le
+hook de nettoyage retire. Le tick ne lance pas `git fetch` : la base est l'`origin/main` local, et le coder fait son propre
+`git fetch origin` en partant. Un arbre qu'un lancement précédent a laissé (un fichier `.git` y existe) est repris tel quel, avec
+ce qu'il contient, changements non validés compris : une relance, ou un ticket redevenu prêt, y retrouve le travail. Le
+décideur d'une question (`dispatch.py question`) n'a pas d'arbre : il reste dans la copie principale.
+
+**Défaire.** Un arbre que la revendication vient de créer est retiré si elle est défaite, par `git worktree remove` sans
+`--force` : si l'agent y avait déjà écrit, l'arbre reste, `à retirer à la main` le nomme, et le reste du défaire s'exécute. Un
+arbre repris n'est jamais retiré par le défaire. Un `git worktree add` qui échoue (un dossier déjà là qui n'est pas un arbre)
+défait la revendication avant toute écriture de `gh`, code 1, sans lancement.
+
+**Le retrait (Q9).** À la fin de chaque tick, après les questions, le tick relit chaque `forge-dispatch-<n>` de ce dossier et
+le retire quand tout est vrai : le ticket est fermé (une lecture de `gh` par arbre), aucun verrou vivant ou illisible n'est à
+son nom, `git status --porcelain` est vide et le commit de la tête est sur une branche distante (`git branch -r --contains HEAD`).
+Sinon il reste, et la ligne `ARBRE: #<n> laissé : <raison>` dit `changements non validés`, `commits non poussés` ou l'erreur de
+`git`. Un ticket ouvert est lu et laissé sans ligne. Une lecture de `gh` qui échoue sort en code 1. Les dossiers `agent-*` et
+ceux dont le nom n'est pas un numéro de ticket ne sont pas lus.
+
+**Une zone par agent (A64, C07).** Les étiquettes `zone:<zone>` du ticket, lues telles quelles, sont écrites (triées) dans le
+champ `zones` du verrou. Avant de revendiquer ou de relancer un ticket, le tick lit les zones des verrous dont le processus est
+vivant ; si l'une est une zone du ticket, il le laisse (`ZONE: #<n> laissé : la zone `<zone>` est tenue par un agent`, la
+première zone en conflit par ordre alphabétique), sans arbre, sans verrou, sans commentaire de relance. Un ticket laissé ne
+prend aucune place : le candidat suivant la prend. Il est repris au tick où la zone est libre, c'est-à-dire où le verrou qui la
+tenait est retiré ou mort. Un ticket sans étiquette `zone:` n'est tenu par aucune zone et n'en tient aucune (décision 13 du
+design). Un verrou illisible tient une place mais aucune zone, un verrou mort ni l'un ni l'autre. Le tick ne compare pas l'étiquette à la clé
+`zones` : `zone_labels.py` (ticket 10) ne crée que des étiquettes de cette liste.
+
+**Une relecture à la fois (A65, RSQ-9).** `forge:qc` prend, avant toute autre chose, le tour de relecture du projet :
+`hooks/agent_lock.py take-review <projet> --wait 540`, un verrou `review.json` du dossier des verrous, tenu par le pid de la
+session (`CLAUDE_PID` s'il est vivant, sinon l'ancêtre le plus proche qui a une entrée dans `~/.claude/sessions`). Il ne
+nomme aucun ticket et ne prend aucune place d'`agent-slots`. Code 0 : le tour est pris, ou déjà tenu par cette session. Code 1 :
+une autre session le tient après l'attente (la commande teste toutes les 5 s) ; le skill relance la commande. Code 2 : appel
+illisible ou aucune session à nommer. `release-review <projet>` libère le tour, et seulement pour la session qui le tient (code 1
+sinon). Une session morte libère le tour d'elle-même : `claim` reprend un verrou mort. Comme `forge:qc` attend avant ses
+relevés de `HEAD`, de `git status` et de la configuration locale, l'attente ne peut pas faire échouer le contrôle d'état.
+
+**Écarts et limites.** Aucune borne n'est écrite pour la durée d'un tour : une session qui oublie de libérer, et qui vit, bloque
+les relectures des autres jusqu'à sa fin. La spec (A64) fait attendre le ticket « que la zone se libère » : le tick ne
+trace rien pour un ticket laissé, seule la sortie le dit. Un arbre dont le ticket est fermé après une fusion en `squash`, sa
+branche distante supprimée et son suivi local retiré, n'a plus son commit sur aucune branche distante : il reste (lu dans le code, non essayé). Un arbre
+n'est donc jamais retiré à tort, et peut ne jamais l'être.
+
+**Essayé, pas essayé.** Essayé sous Linux sur un vrai dépôt temporaire (`git worktree add`, `remove`, `lock`), un `gh` et un
+lancement simulés, et des processus qui dorment pour les sessions. Pas essayé : un vrai `claude` qui lit la consigne de
+`forge:qc` et boucle sur le code 1, un vrai `gh`, Windows (`git worktree` et la reprise d'un pid), un arbre repris qui porte des
+changements, une base `origin/main` périmée.
