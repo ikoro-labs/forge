@@ -18,6 +18,9 @@ gabarit `plugins/forge/templates/usine.md` donne la forme de chacune.
 | `ticket-size-max` | `docs/agents/usine.md` | le seuil de taille d'un ticket, en lignes lisibles, que `forge:feature-design` compare à l'estimation au découpage |
 | `zones` | `docs/agents/usine.md` | les zones du projet, une par ligne, dont `forge:feature-design` et `forge:feature-build` tirent les étiquettes `zone:<zone>` d'un ticket et d'une PR |
 | `zone-command` | `docs/agents/usine.md` | la commande, avec `{path}`, qui range un fichier changé d'une PR dans une zone, que `forge:feature-build` lance par `zone_labels.py pr` |
+| `dispatch-tick` | `docs/agents/usine.md` | le délai entre deux passes du répartiteur (`<n> min`, `h` ou `j`), que la minuterie du poste lit ; `dispatch.py tick` lit qu'il est là |
+| `dispatch-command` | `docs/agents/usine-gardes.md` | la commande qui lance un agent ; `dispatch.py tick` lit qu'elle est déclarée et ne la lance pas encore |
+| `agent-slots` | `docs/agents/usine-gardes.md` | le nombre de places, un entier au-dessus de 0, que `dispatch.py tick` retranche des verrous tenus |
 
 ## L'identité GitHub des agents
 
@@ -422,7 +425,7 @@ strictement plus bas que celui de la base, si les interventions par ticket de l'
 base, et si la trace du répartiteur de ce poste (`~/.claude/hooks/state/dispatch/<jour>.jsonl`, événement
 `question`) ne porte aucun `post-default` d'une case `H<n>` dans l'essai. Sinon « non », avec chaque raison. Une
 mesure qu'une fenêtre ne peut pas donner est une raison de « non » : elle ne prouve rien. La trace est lue telle que
-la spec la décrit (G3) : `dispatch_trace.py`, qui l'écrit, n'existe pas encore, et le champ `project` est accepté
+la spec la décrit (G3) : `dispatch_trace.py` l'écrit depuis le ticket 8 (partie a), et le champ `project` est accepté
 comme le nom du dépôt ou comme le dossier du projet.
 
 Le relevé compte enfin les tickets publiés après la clé `ticket-size-max` qui ont atteint `ticket-pr-cap`
@@ -527,3 +530,52 @@ gabarit du design (`plugins/forge/templates/features/design.md`, section 7) port
 Ce qui a été essayé : `check` avec un `gh` simulé sous Linux, sur les graphes que la spec nomme (quatre tickets
 enchaînés, trois, plusieurs chaînes, des tickets partagés, un cycle, un bloqueur hors de la feature, une raison vide,
 une ligne qui nomme une autre chaîne). Aucun vrai dépôt n'a été lu, et Windows n'est pas lancé par la CI.
+
+## Le tick du répartiteur, côté lecture (ticket 8, partie a)
+
+`dispatch.py tick <projet>` lit ce qu'une passe du répartiteur prendrait, et l'écrit. **Il ne lance aucun agent,
+ne revendique aucun ticket et n'écrit rien sur GitHub** : ses appels à `gh` sont des lectures, et sa sortie dit
+`agents lancés : 0`. Le lancement, la revendication, le nouvel essai et le plafond sont les parties suivantes du
+ticket.
+
+Ce que le tick lit, dans cet ordre, et où il s'arrête :
+
+1. Les clés `dispatch-tick`, `dispatch-command` et `agent-slots`, telles que `origin/main` les porte : ni
+   l'arbre de travail, qu'un agent peut éditer, ni une copie locale. Une clé absente donne
+   `TICK: sans objet (clé `<nom>` absente)`, en code 0 et sans appel à `gh` : le projet garde sa session
+   longue. Une clé répétée, vide ou illisible (un délai qui n'en est pas un, `agent-slots` qui n'est pas un entier
+   au-dessus de 0) la nomme sur la sortie d'erreur, sans citer la commande, et sort en code 2.
+2. `agent-autonomy`, lue elle aussi sur `origin/main` : absente, répétée ou autre que la seule ligne `on`
+   (`ON` compris), aucun agent n'est lancé et la ligne dit laquelle.
+3. `.claude/PAUSED` : s'il existe, aucun agent n'est lancé et la ligne cite le texte du fichier. Un fichier vide
+   dit « aucune raison écrite », un fichier qu'on ne peut lire vaut pause.
+4. Les tickets ouverts `ready-for-agent`, en une lecture de `gh`. Un ticket est prêt s'il n'a ni assigné, ni
+   étiquette `agent-claimed`, ni bloqueur ouvert (le `blocked_by` du résumé de ses dépendances), et n'est pas une
+   PR. Un ticket dont le résumé ou la date de création manque n'est pas lu, donc pas prêt.
+5. L'ordre de `factory_slo.py queue` (gravité, étiquette de vitesse, échéance la plus proche, puis le numéro), avec
+   les clés `sla` et `speed-label` du projet. Une de ces lignes illisible sort en code 2 avant l'appel à `gh`.
+6. Les places libres : `agent-slots` moins les verrous locaux d'un processus vivant. Le verrou d'un processus mort
+   ou réutilisé libère sa place, un verrou illisible en tient une, le verrou d'une question (`q-<n>`) n'en prend
+   aucune.
+
+La sortie est `TICK: tickets prêts : N, places libres : M, agents lancés : 0`, puis `SELECTION: #a, #b` (les
+premiers tickets de l'ordre, au plus `M`) ou `SELECTION: aucune`.
+
+Codes de sortie : 0 (la passe est faite, ou « sans objet », autonomie fermée, usine en pause), 1 (un appel à `gh`
+a échoué, ou répondu autre chose que du JSON : rien n'est sélectionné), 2 (une clé illisible, ou le fichier des
+gardes que git ne peut lire sur `origin/main`).
+
+**La trace.** Chaque passe écrit une ligne dans `~/.claude/hooks/state/dispatch/<jour>.jsonl`
+(`dispatch_trace.py`) : l'événement `tick` avec `ready`, `free`, `launched` et, quand la passe s'arrête avant la
+sélection, `reason` (`sans objet`, `autonomy`, `paused` ou `gh`). Seuls les champs d'une liste blanche
+y entrent, sans texte libre : le texte de `.claude/PAUSED` et la commande n'y vont jamais. L'écriture échoue en
+silence, une trace perdue ne fait pas échouer la passe. Une clé illisible (code 2) n'écrit pas de ligne : la
+liste des raisons n'a pas de valeur pour elle.
+
+**Ce qui n'est pas dans cette partie.** La revendication et le lancement (partie 8b), les questions échues
+(partie 8c) et les zones (ticket 10).
+
+**Ce qui a été essayé.** Le tick avec un `gh` simulé injecté, puis comme processus avec un faux `gh` en tête du
+`PATH`, sous Linux, sur un vrai dépôt temporaire dont `origin/main` est posé à la main. Le champ
+`issue_dependencies_summary` d'une liste de tickets de l'API REST n'a pas été relevé sur un vrai dépôt : le tick
+suppose qu'il y est, et un ticket qui ne le porte pas n'est jamais prêt. Windows n'est pas lancé par la CI.

@@ -16,6 +16,19 @@ La clé libre `ticket-size-max` remplace le seuil de 1 000 lignes écrit en dur 
 (partie b), puis `ticket_graph.py check` relève les chaînes de plus de 3 tickets (partie c). Pas de nouvelle
 version : la montée de version est celle de la session de publication.
 
+- Scripts : `dispatch.py tick <projet>` (F-0003, ticket 8, partie a) est le tick du répartiteur, côté lecture
+  seule. Il lit les clés `dispatch-tick`, `dispatch-command`, `agent-slots` et `agent-autonomy` sur `origin/main`,
+  `.claude/PAUSED`, les tickets prêts dans l'ordre de `factory_slo.py queue` et les places libres (`agent-slots`
+  moins les verrous d'un processus vivant, `agent_lock.occupied`), puis écrit la sélection et une ligne de trace
+  (`dispatch_trace.py`, liste blanche de champs, échec silencieux). **Il ne lance, ne revendique et n'écrit
+  rien** : le lancement, la revendication, le nouvel essai et les questions échues viennent aux parties
+  suivantes. Codes : 0 (passe faite, ou « sans objet »), 1 (`gh` en échec), 2 (clé illisible). Une clé absente
+  est « sans objet (clé `<nom>` absente) » et le projet garde sa session longue.
+- Scripts : la clé libre `dispatch-tick` entre dans le gabarit `usine.md`, et sa phrase « aucun script ne les
+  lit » est corrigée : seule `dispatch-relaunch-cap` reste non lue.
+- Tests : `tests/test_dispatch_tick.py`, `tests/test_dispatch_trace.py` et `tests/test_agent_lock_slots.py` ;
+  le tick a été essayé avec un `gh` simulé, puis comme processus avec un faux `gh`, sous Linux. Le champ
+  `issue_dependencies_summary` d'une liste de l'API REST n'a pas été relevé sur un vrai dépôt.
 - Skills : `forge:feature-design` lit le seuil de coupe dans `ticket-size-max`, écrit sur chaque ticket publié
   et sur chaque partie la ligne `Taille estimée : <n> lignes lisibles`, et coupe en parties du même ticket
   (`Refs #n`), jamais en tickets nouveaux. Sans la clé, la taille est estimée et écrite, et la coupe est « sans
