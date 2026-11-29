@@ -1,10 +1,10 @@
-"""F-0003 A40 to A46, C06, C07 (ikoro-labs/forge#407, part 8a): the tick that reads and launches nothing.
+"""F-0003 A40 to A46, C06, C07 (ikoro-labs/forge#407, parts 8a and 8b): what the tick reads, and where it stops.
 
-`dispatch.main(["tick", project], run=gh)` reads the keys as `origin/main` holds them, `.claude/PAUSED`, the
-ready tickets and the places the local locks leave free; it selects what a launch would take and writes one
-trace line. It launches nothing, claims nothing and writes nothing to GitHub. `gh` is a stand-in, never the real
-one; every repository is a temporary one, under a temporary HOME, without the CLAUDE_ or GIT_ variables of the
-session running the tests.
+`dispatch.main(["tick", project], run=gh, launch=..., stop=...)` reads the keys as `origin/main` holds them,
+`.claude/PAUSED`, the ready tickets and the places the local locks leave free, then selects, in order, what a
+launch takes (the claim itself is in `test_dispatch_claim.py`). `gh` is a stand-in that keeps the issues in
+memory, `launch` a spy that starts nothing; neither is ever the real one. Every repository is a temporary one,
+under a temporary HOME, without the CLAUDE_ or GIT_ variables of the session running the tests.
 """
 
 import io
@@ -36,26 +36,91 @@ TICK_KEY = entry("dispatch-tick", "5 min")
 
 
 class Gh:
-    """`gh` answered from fixtures; every call is kept, so a test can say what was asked and that nothing was written."""
+    """`gh` answered from a copy of the repository's issues: a read answers from it, a write changes it.
 
-    def __init__(self, items: list[dict] | None = None, fail: bool = False) -> None:
-        self.items = items or []
-        self.fail = fail
+    Every call is kept, so a test can say what was asked and what was written. `fail` fails every call, `fail_on`
+    the calls whose text holds one of its parts; `drop_assignee` is GitHub quietly ignoring a login it cannot assign.
+    """
+
+    def __init__(
+        self, items: list[dict] | None = None, fail: bool = False, fail_on: tuple[str, ...] = (),
+        comments: dict[int, list[str]] | None = None, prs: list[dict] | None = None, drop_assignee: bool = False,
+    ) -> None:  # fmt: skip
+        self.issues = {item["number"]: json.loads(json.dumps(item)) for item in items or []}
+        self.comments = {number: list(bodies) for number, bodies in (comments or {}).items()}
+        self.prs, self.fail, self.fail_on, self.drop_assignee = prs or [], fail, fail_on, drop_assignee
         self.calls: list[list[str]] = []
+
+    def writes(self) -> list[list[str]]:
+        return [call for call in self.calls if "-X" in call]
+
+    def labels(self, number: int) -> list[str]:
+        return [entry["name"] for entry in self.issues[number]["labels"]]
+
+    def assignees(self, number: int) -> list[str]:
+        return [entry["login"] for entry in self.issues[number]["assignees"]]
 
     def __call__(self, argv: list[str], cwd: Path) -> str:
         self.calls.append(argv)
+        text = " ".join(argv)
+        if self.fail or any(part in text for part in self.fail_on):
+            raise RuntimeError("`gh api` a échoué : stand-in")
+        path = next(word for word in argv[2:] if word.startswith("repos/") or word == "user")
+        path = path.removeprefix("repos/{owner}/{repo}/")
+        method = argv[argv.index("-X") + 1] if "-X" in argv else "GET"
+        field = next((word.split("=", 1)[1] for word in argv if word.startswith(("assignees[]=", "labels[]=", "body="))), "")
+        parts = path.split("?")[0].split("/")
+        if path == "user":
+            return "bot\n"
+        if parts[0] == "pulls":
+            return json.dumps(self.prs)
+        if parts[0] == "issues" and len(parts) == 1:
+            label = re.search(r"labels=([\w-]+)", path)
+            wanted = label.group(1) if label else ""
+            return json.dumps([item for item in self.issues.values() if wanted in [x["name"] for x in item["labels"]]])
+        number = int(parts[1])
+        issue = self.issues[number]
+        if parts[2] == "comments":
+            if method == "POST":
+                self.comments.setdefault(number, []).append(field)
+                return "{}"
+            return json.dumps([{"body": body} for body in self.comments.get(number, [])])
+        kind = "assignees" if parts[2] == "assignees" else "labels"
+        key = "login" if kind == "assignees" else "name"
+        if method == "DELETE":
+            gone = parts[3] if len(parts) > 3 else field
+            issue[kind] = [entry for entry in issue[kind] if entry[key] != gone]
+        elif not (kind == "assignees" and self.drop_assignee):
+            issue[kind].append({key: field})
+        return json.dumps(issue)
+
+
+class Launch:
+    """A `launch` that notes the call and answers the pid of a live process: nothing is started."""
+
+    def __init__(self, pid: int | None = None, fail: Exception | None = None) -> None:
+        self.pid, self.fail = pid or os.getpid(), fail
+        self.calls: list[tuple[list[str], Path, dict[str, str]]] = []
+
+    def __call__(self, argv: list[str], cwd: Path, env: Mapping[str, str]) -> int:
+        self.calls.append((argv, cwd, dict(env)))
         if self.fail:
-            raise RuntimeError("`gh api --paginate` a échoué : stand-in")
-        return json.dumps(self.items)
+            raise self.fail
+        return self.pid
 
 
 def world(
-    autonomy: str | None = "on", slots: str = "2", tick: str | None = "5 min", command: str | None = "run-agent {ticket}"
-) -> dict[Path, str]:
-    """The two files on `origin/main`: the guard file holds the keys that bound the agent, `usine.md` the free one."""
+    autonomy: str | None = "on", slots: str = "2", tick: str | None = "5 min", command: str | None = "run-agent {ticket}",
+    cap: str | None = None, identity: tuple[str, str] | None = None,
+) -> dict[Path, str]:  # fmt: skip
+    """The two files on `origin/main`: the guard file holds the keys that bound the agent, `usine.md` the free one.
+
+    `cap` is `dispatch-relaunch-cap`, `identity` the pair (`agent-login`, `agent-token-command`).
+    """
     guard = (entry("dispatch-command", command) if command is not None else "") + entry("agent-slots", slots)
     guard += entry("agent-autonomy", autonomy) if autonomy is not None else ""
+    guard += entry("dispatch-relaunch-cap", cap) if cap is not None else ""
+    guard += entry("agent-login", identity[0]) + entry("agent-token-command", identity[1]) if identity else ""
     return {GUARD_PATH: guard, USINE: entry("dispatch-tick", tick) if tick is not None else "# Usine\n"}
 
 
@@ -68,12 +133,13 @@ class TickCase(unittest.TestCase):
         self.addCleanup(patcher.stop)
         for name in [key for key in os.environ if key.startswith(("CLAUDE_", "GIT_"))]:
             del os.environ[name]
+        self.launch, self.stop = Launch(), mock.Mock()
 
     def tick(self, where: Path, gh: Gh | None = None) -> tuple[int, str, str, Gh]:
         gh = gh if gh is not None else Gh()
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            code = dispatch_main(["tick", str(where)], run=gh)
+            code = dispatch_main(["tick", str(where)], run=gh, launch=self.launch, stop=self.stop)
         return code, out.getvalue(), err.getvalue(), gh
 
     def trace(self) -> list[dict]:
@@ -158,6 +224,7 @@ class KeysUnreadable(TickCase):
 
 
 LIST_CALL = ["gh", "api", "--paginate", "repos/{owner}/{repo}/issues?state=open&labels=ready-for-agent&per_page=100"]
+CLAIMED_CALL = ["gh", "api", "--paginate", "repos/{owner}/{repo}/issues?state=open&labels=agent-claimed&per_page=100"]
 
 
 def ticket(
@@ -171,7 +238,7 @@ def ticket(
     """An issue as the REST list returns it: labels, assignees, creation date and the summary of its blockers."""
     found: dict = {
         "number": number, "state": "open", "labels": [{"name": name} for name in labels],
-        "assignees": [{"login": login} for login in assignees],
+        "assignees": [{"login": login} for login in assignees], "body": "Feature: F-0003\n",
     }  # fmt: skip
     if created is not None:
         found["created_at"] = created
@@ -193,12 +260,12 @@ class ReadyTickets(TickCase):
         with project(on_main or world()) as where:
             return self.tick(where, Gh(items))
 
-    def test_c06_a_ready_ticket_is_selected_by_one_read_of_gh(self) -> None:
+    def test_c06_a_ready_ticket_is_selected_by_one_read_of_the_ready_list(self) -> None:
         """F-0003 A40 (selection), C06: an open, `ready-for-agent`, unblocked, unassigned, unclaimed ticket."""
         code, out, err, gh = self.run_tick([ticket(12)])
         self.assertEqual(code, 0, err)
         self.assertEqual(selected(out), [12])
-        self.assertEqual(gh.calls, [LIST_CALL], "one read, no write")
+        self.assertEqual(gh.calls[:2], [LIST_CALL, CLAIMED_CALL], "the ready list, then the claimed one")
 
     def test_c06_what_is_not_ready_is_left_out(self) -> None:
         """F-0003 C06: an assignee, `agent-claimed`, an open blocker, a pull request, an unread graph or an unread date."""
@@ -311,7 +378,7 @@ class Places(TickCase):
         self.assertEqual(code, 0, err)
         self.assertIn("places libres : 1,", out)
         self.assertEqual(selected(out), [10])
-        self.assertEqual((trace[0]["ready"], trace[0]["free"], trace[0]["launched"]), (3, 1, 0))
+        self.assertEqual((trace[-1]["ready"], trace[-1]["free"], trace[-1]["launched"]), (3, 1, 1))
 
     def test_a41_a_lock_of_a_dead_pid_leaves_its_place_free(self) -> None:
         """F-0003 A41 (C07): the dead agent is not counted."""
@@ -349,17 +416,6 @@ class Places(TickCase):
         self.assertEqual(len(trace), 1)
         self.assertEqual({key: trace[0].get(key) for key in ("event", "ready", "free", "launched", "reason")},
                          {"event": "tick", "ready": 0, "free": 2, "launched": 0, "reason": None})  # fmt: skip
-
-    def test_a41_the_tick_launches_nothing_claims_nothing_and_writes_no_lock(self) -> None:
-        """F-0003 A40 (selection only): the output claims no launch, the one `gh` call is a read, no lock appears."""
-        with project(world(slots="2")) as where:
-            _, out, _, gh = self.tick(where, Gh(self.three_ready()))
-            folder = Path.home() / ".claude" / "hooks" / "state" / "dispatch" / "locks"
-            self.assertFalse(folder.exists(), "a claim would have written a lock")
-        self.assertEqual(gh.calls, [LIST_CALL])
-        self.assertIn("agents lancés : 0", out)
-        self.assertIn("ne revendique ni ne lance aucun agent", out)
-        self.assertNotRegex(out, r"(?i)\blancé(?!s : 0)")
 
 
 class AutonomyClosed(TickCase):
