@@ -521,6 +521,29 @@ class Ticking(ClaimCase):
         self.assertEqual((code, self.launch.calls, len(gh.sent)), (1, [], 1), err)
         self.assertIn("verrou de question illisible", err)
 
+    def test_a46_a_gh_that_fails_in_the_questions_part_exits_1_and_the_trace_says_gh(self) -> None:
+        """F-0003 A46: the tickets part passed, the list of the questions fails: code 1, nothing launched."""
+        gh = self.gh_of(self.question())
+        gh.fail_on = ("labels=needs-info",)
+        with project(qworld()) as where:
+            code, out, err, _ = self.tick(where, gh)
+            trace = self.trace()
+        self.assertEqual((code, self.launch.calls, trace[-1].get("reason")), (1, [], "gh"), err)
+        self.assertIn("gh en échec", err)
+
+    def test_c_an_account_that_github_does_not_name_decides_nothing_instead_of_matching_every_empty_author(self) -> None:
+        """F-0003 (letter c): `gh api user` prints nothing and a comment has no author: no runner, code 1."""
+
+        class Nameless(QGh):
+            def __call__(self, argv: list[str], cwd: Path) -> str:
+                return "\n" if "user" in argv else super().__call__(argv, cwd)
+
+        item, events, found = self.question(login="")
+        with project(qworld()) as where:
+            code, out, err, _ = self.tick(where, Nameless([item], {12: events}, {12: found}))
+        self.assertEqual((code, self.launch.calls), (1, []), err)
+        self.assertIn("aucun compte", err)
+
     def test_a46_a_runner_that_cannot_be_started_or_attached_is_undone_and_the_tick_exits_1(self) -> None:
         """F-0003 A46 as for an agent: the launch fails, or the lock is gone when the pid is attached: no lock, the pid stopped."""
         dead, agent = self.dead_pid(), self.agent_pid()
