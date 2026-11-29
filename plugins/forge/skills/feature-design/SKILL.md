@@ -60,9 +60,10 @@ Applique `${CLAUDE_PLUGIN_ROOT}/templates/features/protocole.md`, document `desi
      `ticket-size-max` donne le seuil, en lignes lisibles : un ticket estimé au-dessus est coupé en
      parties du même ticket, chacune livrant des points entiers du ticket en `Refs #n`, estimée au
      plus à ce seuil, dans les PR que la clé `ticket-pr-cap` admet. La coupe ne publie jamais un ticket
-     nouveau : une partie est une PR du ticket, pas un ticket. Les tickets pas commencés (sans PR
-     ouverte ni fusionnée) sont redécoupés à cette règle ; ceux en cours gardent les règles avec
-     lesquelles ils ont commencé. Sans la clé `ticket-pr-cap`, l'étape est « sans objet (clé
+     nouveau : une partie est une PR du ticket, pas un ticket. Quand le découpage
+     repasse, les tickets publiés avant la clé `ticket-size-max` et pas commencés (sans PR ouverte ni
+     fusionnée) sont redécoupés au seuil ; ceux en cours gardent leurs règles, celles avec lesquelles
+     ils ont commencé. Sans la clé `ticket-pr-cap`, l'étape est « sans objet (clé
      `ticket-pr-cap` absente) » : aucun plafond n'est deviné pour décider de la coupe. Sans la clé
      `ticket-size-max`, la taille reste estimée et écrite, et la coupe est « sans objet (clé
      `ticket-size-max` absente) » : aucun seuil n'est deviné ni écrit ici, et un ticket n'est pas coupé

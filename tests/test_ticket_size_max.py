@@ -79,6 +79,28 @@ class TheTemplateDocumentsTheKey(unittest.TestCase):
                 self.assertIn(phrase, paragraph)
 
 
+class TicketsPublishedBeforeTheKey(unittest.TestCase):
+    def test_a75_those_not_started_are_recut_at_the_threshold_and_those_in_flight_keep_their_rules(self) -> None:
+        """F-0003 A75: published before the key and with no open or merged PR, re-cut at the threshold; in flight, kept."""
+        rule = size_rule()
+        for phrase in (
+            f"publiés avant la clé `{KEY}`",
+            "sans PR ouverte ni fusionnée",
+            "redécoupés au seuil",
+            "en cours gardent leurs règles",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, rule)
+
+    def test_a75_the_page_says_the_same(self) -> None:
+        """F-0003 A75: the page of the factory words the re-cut of the tickets not started and the rules of those in flight."""
+        page = flat(PAGE.read_text(encoding="utf-8"))
+        section = page.split("## La taille d'un ticket", 1)[1].split(" ## ", 1)[0]
+        for phrase in ("sans PR ouverte ni fusionnée", "redécoupés au seuil", "gardent leurs règles"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, section)
+
+
 class WithoutTheKeyTheCutIsWithoutObject(unittest.TestCase):
     def test_a74_the_size_is_still_estimated_and_written_and_the_cut_is_without_object(self) -> None:
         """F-0003 A74: key absent, the size is estimated and written; the cut is « sans objet (clé `ticket-size-max` absente) »."""

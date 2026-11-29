@@ -438,7 +438,9 @@ même format sert à chaque partie d'un ticket coupé.
 La clé libre `ticket-size-max`, une ligne de `docs/agents/usine.md` (`<lignes>`, un nombre entier), donne le
 seuil. Un ticket estimé au-dessus est coupé en parties du même ticket : chacune livre des points entiers en
 `Refs #n`, est estimée au plus à ce seuil et tient dans les PR que `ticket-pr-cap` admet. La coupe n'ouvre
-jamais un ticket nouveau. Le seuil de 1 000 lignes, écrit en dur dans le skill par la 1.25.0, a quitté le
+jamais un ticket nouveau. Quand le découpage repasse, les tickets publiés avant la clé et pas commencés (sans PR
+ouverte ni fusionnée) sont redécoupés au seuil ; ceux en cours gardent leurs règles, celles avec lesquelles ils
+ont commencé. Le seuil de 1 000 lignes, écrit en dur dans le skill par la 1.25.0, a quitté le
 skill : la valeur est celle du projet.
 
 Sans la clé, « sans objet (clé `ticket-size-max` absente) » : la taille est estimée et écrite, la coupe ne

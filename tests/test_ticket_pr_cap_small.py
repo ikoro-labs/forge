@@ -181,7 +181,7 @@ class TheTicketCutSizesTheTickets(unittest.TestCase):
     def test_a3_tickets_not_started_are_recut_and_those_in_flight_keep_the_rules(self) -> None:
         """Ticket #381, A3: a ticket not started is re-cut to this rule; one in flight keeps the rules it began with."""
         rule = self.size_rule()
-        for phrase in ("pas commencés", "redécoupés", "en cours", "gardent les règles"):
+        for phrase in ("pas commencés", "redécoupés", "en cours", "gardent leurs règles"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, rule)
 
