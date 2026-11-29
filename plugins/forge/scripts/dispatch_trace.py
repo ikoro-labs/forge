@@ -1,10 +1,13 @@
 """The trace of the dispatcher: one JSON line per event, `~/.claude/hooks/state/dispatch/<YYYY-MM-DD>.jsonl`.
 
 A line holds `date` (UTC, ISO 8601), `project`, `event`, then the fields its event may carry, from a
-whitelist per event (`FIELDS`), and nothing else: never a token, a command or the body of a comment.
-A field outside its event's list is dropped, so is a value that is neither a number nor a text, and so is
-the value of a field that has a closed set of words (`CHOICES`) when it is not one of them. An event
-that has no whitelist writes nothing.
+whitelist per event (`FIELDS`), and nothing else: never a token, a command, the output of a run or the body of
+a comment. A field outside its event's list is dropped, so is a value that is neither a whole number nor a
+text (`cost_usd` alone takes a finite amount, zero or above, and no text), and so is the value of a field that
+has a closed set of words (`CHOICES`) when it is not one of them. An event that has no whitelist writes nothing.
+
+`end` is the end of a run of `dispatch-command` (`dispatch.py run`): `ticket`, `attempt`, `code` (its exit
+code, negative when a signal ended it) and `seconds`, then `cost_usd` and `result` when it printed a JSON result.
 
 Writing the trace never changes a decision: `write` swallows every failure, as the journal of the
 guards' refusals does. The trace lives on the host.
@@ -35,6 +38,8 @@ CHOICES: dict[tuple[str, str], frozenset[str]] = {
     ("tick", "reason"): frozenset({"paused", "autonomy", "sans objet", "gh"}),
     ("question", "action"): frozenset({"post-default", "remind-human"}),
     ("merge-grant", "outcome"): frozenset({"GRANTED", "WAITING", "NOT RUN"}),
+    # the subtypes of the result `claude -p --output-format json` prints; one of a later version is left out of the line
+    ("end", "result"): frozenset({"success", "error_max_turns", "error_during_execution", "error_max_budget_usd", "error_max_structured_output_retries"}),
 }
 RECOMMENDATION_MAX = 200
 

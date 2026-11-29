@@ -85,7 +85,7 @@ class TraceLine(unittest.TestCase):
         self.assertEqual(sorted(line), ["date", "event", "launched", "project"])
 
     def test_g3_an_event_the_whitelist_does_not_know_writes_nothing(self) -> None:
-        """F-0003 G3: only the six events of the spec have a line."""
+        """F-0003 G3: only the events the whitelist names have a line (the six of the spec, and `end` of #455)."""
         write("launch", PROJECT, ticket=12)
         self.assertEqual(self.lines(), [])
 

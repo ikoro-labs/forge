@@ -174,5 +174,27 @@ class Printed(RunCase):
         self.assertEqual(self.line(json.dumps(result(cost=0)).encode()), {"cost_usd": 0, "result": "success"})
 
 
+class NoText(RunCase):
+    def test_455_a5_the_trace_holds_no_command_token_or_output_text(self) -> None:
+        """F-0003, #455 A5: whatever the command, its environment and what it prints, the trace keeps numbers and known words."""
+        os.environ["GH_TOKEN"] = "ghs_of_the_environment"
+        for name, output, kept in (
+            ("a result", json.dumps(result(result="ghs_in_the_answer", errors=["ghs_in_an_error"])), (0.4213, "success")),
+            ("a result that lies", json.dumps(result("ghs_as_a_subtype", "ghs_as_a_cost")), (None, None)),
+            ("text", "ghs_in_the_text", (None, None)),
+        ):
+            command = self.agent(
+                f"import sys\nsys.stdout.write({output!r})\nsys.stderr.write('ghs_on_stderr')\n", arguments="--key ghs_in_the_command {ticket}",
+            )  # fmt: skip
+            with self.subTest(name), project(world(command=command)) as where:
+                code, out, err, _ = self.tick(where, Gh([ticket(12)]))
+                [line] = self.ends()
+                text = "".join(path.read_text(encoding="utf-8") for path in (Path.home() / ".claude" / "hooks" / "state" / "dispatch").glob("*.jsonl"))
+                self.assertEqual((code, line["code"]), (0, 0), out + err)
+                self.assertEqual((line.get("cost_usd"), line.get("result")), kept)
+                for needle in ("ghs_", "agent.py", "--key", sys.executable):
+                    self.assertNotIn(needle, text)
+
+
 if __name__ == "__main__":
     unittest.main()
