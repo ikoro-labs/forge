@@ -16,8 +16,8 @@ uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/hooks/agent_lock.py" t
 
 Code 0 : le tour est à toi, passe aux relevés. Code 1 : une autre relecture le tient, et la commande a attendu
 540 s sans que tu aies rien relevé ni lancé, donc cette attente ne fait pas échouer le contrôle d'état : relance-la
-tant que le code est 1. Code 2 : appel illisible ou session inconnue : pose `needs-your-attention` avec la sortie,
-arrête-toi. Le tour est un verrou de la session : une session qui meurt le libère d'elle-même, une qui l'oublie
+tant que le code est 1. Code 2 : appel illisible, session inconnue ou verrou de relecture resté illisible après l'attente
+(la sortie nomme le fichier, qu'aucune relance ne répare) : pose `needs-your-attention` avec la sortie, arrête-toi. Le tour est un verrou de la session : une session qui meurt le libère d'elle-même, une qui l'oublie
 bloque les autres jusqu'à sa fin. Libère-le (`release-review <projet>`, même commande) dès que le verdict et le
 rapport sont postés et la fusion faite ou arrêtée, et à chaque autre arrêt de ce skill. Une correction suivie d'un
 nouveau tour de la même PR reprend le tour à l'étape 1.

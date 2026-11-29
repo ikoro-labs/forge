@@ -292,25 +292,31 @@ def session_pid() -> int | None:
 
 def take_review(
     project: Path, pid: int, wait: float, sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
-) -> tuple[bool, str]:  # fmt: skip
-    """Take the review turn of `project` for the session `pid`, waiting up to `wait` seconds; whether it is taken, and why not.
+) -> tuple[int, str]:  # fmt: skip
+    """Take the review turn of `project` for the session `pid`, waiting up to `wait` seconds; the exit code and the reason.
 
-    The session that already holds it keeps it. A turn held by a dead session is taken over by `claim`, as a dead
-    agent's ticket is: no release is needed when a session dies.
+    The session that already holds it keeps it (0). A turn held by a dead session is taken over by `claim`, as a dead
+    agent's ticket is: no release is needed when a session dies. After the wait, a turn that a session holds is 1 (the
+    skill relaunches the command); a file that still cannot be read is 2, because no relaunch will ever make it
+    readable (a session killed between the creation and the write): the output names it. A file unreadable for an
+    instant that a holder then writes is waited for like any held turn.
     """
     if own(project, REVIEW, {pid})[0]:
-        return True, "tour de relecture déjà tenu par cette session"
+        return 0, "tour de relecture déjà tenu par cette session"
     deadline = clock() + wait
+    path = lock_path(project, REVIEW)
     while True:
         try:
             claim(project, REVIEW, pid, "forge-qc")
-            return True, "tour de relecture pris"
+            return 0, "tour de relecture pris"
         except LockHeld:
-            holder = read(lock_path(project, REVIEW))
+            holder = read(path)
             left = deadline - clock()
             if left <= 0:
-                who = f"pid {holder.pid}" if holder else "un verrou illisible"
-                return False, f"la relecture d'une autre session tient le tour ({who}), après {wait:g} s d'attente"
+                if holder is None and path.exists():
+                    return 2, f"le verrou de relecture {path} est illisible après {wait:g} s d'attente : aucune relance ne le réparera, le supprimer à la main"
+                who = f"pid {holder.pid}" if holder else "un verrou qui vient de changer"
+                return 1, f"la relecture d'une autre session tient le tour ({who}), après {wait:g} s d'attente"
             sleep(min(REVIEW_POLL, left))
 
 
@@ -318,7 +324,8 @@ def review_main(argv: list[str], sleep: Callable[[float], None], clock: Callable
     """`take-review <project> [--wait SECONDS]` and `release-review <project>`: the turn of one `forge:qc` review.
 
     Code 0: the turn is this session's (taken, or released). Code 1: another session holds it after the wait, or
-    there is none of this session's to release. Code 2: a wrong call, or no session to name as the holder.
+    there is none of this session's to release. Code 2: a wrong call, no session to name as the holder, or a turn
+    whose file stays unreadable after the wait.
     """
     wait = 0.0
     if len(argv) == 4 and argv[0] == "take-review" and argv[2] == "--wait" and re.fullmatch(r"[0-9]+", argv[3]):
@@ -337,9 +344,9 @@ def review_main(argv: list[str], sleep: Callable[[float], None], clock: Callable
             release(project, REVIEW)
         print(f"RELECTURE: {'tour de relecture libéré' if ok else 'rien à libérer : ' + reason}")
         return 0 if ok else 1
-    ok, reason = take_review(project, pid, wait, sleep, clock)
+    code, reason = take_review(project, pid, wait, sleep, clock)
     print(f"RELECTURE: {reason}")
-    return 0 if ok else 1
+    return code
 
 
 def main(argv: list[str], sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> int:

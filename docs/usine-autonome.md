@@ -705,7 +705,10 @@ design). Un verrou illisible tient une place mais aucune zone, un verrou mort ni
 session (`CLAUDE_PID` s'il est vivant, sinon l'ancêtre le plus proche qui a une entrée dans `~/.claude/sessions`). Il ne
 nomme aucun ticket et ne prend aucune place d'`agent-slots`. Code 0 : le tour est pris, ou déjà tenu par cette session. Code 1 :
 une autre session le tient après l'attente (la commande teste toutes les 5 s) ; le skill relance la commande. Code 2 : appel
-illisible ou aucune session à nommer. `release-review <projet>` libère le tour, et seulement pour la session qui le tient (code 1
+illisible, aucune session à nommer, ou fichier `review.json` resté illisible après l'attente (une session tuée entre la création du
+fichier et son écriture) : la sortie nomme le fichier, le skill pose `needs-your-attention` et s'arrête, car aucune relance ne le
+répare et un code 1 la ferait boucler pour toutes les sessions du projet ; un fichier illisible un instant et qu'un détenteur écrit
+pendant l'attente est attendu comme tout tour tenu. `release-review <projet>` libère le tour, et seulement pour la session qui le tient (code 1
 sinon). Une session morte libère le tour d'elle-même : `claim` reprend un verrou mort. Comme `forge:qc` attend avant ses
 relevés de `HEAD`, de `git status` et de la configuration locale, l'attente ne peut pas faire échouer le contrôle d'état.
 

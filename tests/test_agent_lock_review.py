@@ -19,7 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 import support  # noqa: F401  (puts the plugin's hooks and scripts on the import path)
-from agent_lock import REVIEW_POLL, main, occupied, session_pid, status
+from agent_lock import REVIEW_POLL, locks_dir, main, occupied, session_pid, status
 from handoff_header import parent_pid
 
 
@@ -119,6 +119,35 @@ class Review(unittest.TestCase):
         self.assertEqual(self.run_as(second, "take-review", str(other))[0], 0)
         self.assertEqual(occupied(self.repo), 0)
 
+    def test_a65_a_review_lock_that_stays_unreadable_after_the_wait_is_exit_2_naming_the_file(self) -> None:
+        """F-0003 A65: a session killed between creating `review.json` and writing it leaves a file no relaunch can fix: exit 2, not 1 for ever."""
+        second = self.session()
+        folder = locks_dir(self.repo)
+        folder.mkdir(parents=True)
+        (folder / "review.json").write_bytes(b"")
+        clock = iter([0.0, 3.0, 9.0])
+        code, out = self.run_as(second, "take-review", str(self.repo), "--wait", "8", sleep=lambda _: None, clock=lambda: next(clock))
+        self.assertEqual(code, 2)
+        self.assertIn("review.json", out)
+        self.assertIn("illisible", out)
+        self.assertEqual((folder / "review.json").read_bytes(), b"", "the file is named, not touched")
+
+    def test_a65_a_review_lock_unreadable_for_an_instant_that_a_holder_then_writes_is_waited_for(self) -> None:
+        """F-0003 A65: unreadable at the first try, readable (a live holder) within the wait: the verdict is the holder's, exit 1, not 2."""
+        first, second = self.session(), self.session()
+        path = locks_dir(self.repo) / "review.json"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"")
+
+        def written(_: float) -> None:
+            path.unlink()
+            self.run_as(first, "take-review", str(self.repo))
+
+        clock = iter([0.0, 3.0, 4.0, 9.0])
+        code, out = self.run_as(second, "take-review", str(self.repo), "--wait", "8", sleep=written, clock=lambda: next(clock))
+        self.assertEqual(code, 1)
+        self.assertIn(f"pid {first}", out)
+
     def test_a65_a_wrong_call_exits_2_and_a_release_with_no_turn_exits_1(self) -> None:
         """F-0003 A65: no project, a delay that is no number, no session to name the holder: exit 2; nothing to free: exit 1."""
         first = self.session()
@@ -160,6 +189,13 @@ class Skill(unittest.TestCase):
         self.assertLess(take, text.index("## Une passe ou deux"))
         self.assertIn("release-review <projet>", text)
         self.assertIn("le tour de\nrelecture est libéré", text)
+
+    def test_a65_the_qc_skill_stops_on_code_2_including_an_unreadable_turn_and_relaunches_only_on_code_1(self) -> None:
+        """F-0003 A65: the skill's loop is on code 1 alone; an unreadable turn is code 2, which stops with `needs-your-attention`."""
+        text = " ".join((support.PLUGIN / "skills" / "qc" / "SKILL.md").read_text(encoding="utf-8").split())
+        self.assertIn("relance-la tant que le code est 1", text)
+        self.assertIn("Code 2 : appel illisible, session inconnue ou verrou de relecture resté illisible après l'attente", text)
+        self.assertIn("pose `needs-your-attention` avec la sortie, arrête-toi", text)
 
 
 if __name__ == "__main__":
