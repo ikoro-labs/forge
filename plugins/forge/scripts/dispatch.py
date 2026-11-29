@@ -15,7 +15,7 @@ undoes the earlier ones in reverse order (the label, the assignee, then the lock
 launches nothing more; a step of the undo that fails is named on the error output, and the others still run. A
 lock held by a live process, or unreadable, is a ticket another tick is on: it is left alone.
 
-A claimed ticket whose agent is dead (a dead lock, or none while the assignee is the agent's) is relaunched from its
+A claimed ticket whose agent is dead (a dead lock, or none while the assignee is `agent-login`) is relaunched from its
 branch and its PR, unless a PR that closes it is merged or its open PR waits for a human (`needs-your-attention`).
 A comment with the marker `<!-- forge-dispatch relaunch <n> -->` is posted before each relaunch; the tick counts those
 comments, it keeps no state. At `dispatch-relaunch-cap` the ticket loses `agent-claimed` and its assignee and gains
@@ -58,6 +58,7 @@ import factory_slo  # noqa: E402  its `gh` runner
 import guard_pause  # noqa: E402  the path of the pause switch
 import guard_pr_cap  # noqa: E402  the tickets a PR cites
 import handoff_header  # noqa: E402  the main checkout the locks are keyed by
+import handoff_relay  # noqa: E402  the options of a process that outlives its starter
 import handoff_trigger  # noqa: E402  the folder of the host's state
 import question_delay  # noqa: E402  its reader of a delay, and of the list of issues
 import sla  # noqa: E402  the order of the queue
@@ -122,6 +123,11 @@ def read_keys(config: dict[str, list[str]]) -> Keys:
                 faults.append(f"clé `{key}` : délai illisible `{value}` (attendu un nombre au-dessus de 0 suivi de `min`, `h` ou `j`)")
         elif not values[0].strip():
             faults.append(f"clé `{key}` : valeur vide")
+        else:
+            try:
+                shlex.split(values[0], posix=os.name != "nt")
+            except ValueError:
+                faults.append(f"clé `{key}` : guillemet non fermé")
     cap: int | None = None
     cap_lines = config.get(CAP_KEY, [])
     if len(cap_lines) > 1:
@@ -149,8 +155,9 @@ def autonomy_closed(config: dict[str, list[str]]) -> str | None:
 def ready(item: dict) -> sla.Ticket | None:
     """The ticket an issue of the list is when it is ready (C06), None when it is not or cannot be read.
 
-    Ready: open, `ready-for-agent`, no assignee, no `agent-claimed`, no open blocker in the graph (the
-    `blocked_by` of its dependencies summary), and not a pull request. A ticket whose summary or creation
+    Ready: open, `ready-for-agent`, no assignee, no `agent-claimed`, no `needs-your-attention` (a capped ticket keeps
+    `ready-for-agent`: the human has it, C06 does not list this), no open blocker in the graph (the `blocked_by` of
+    its dependencies summary), and not a pull request. A ticket whose summary or creation
     date is missing is not read, so never ready: a launch never rests on a graph that was not seen.
     """
     number = item.get("number")
@@ -162,7 +169,7 @@ def ready(item: dict) -> sla.Ticket | None:
         return None
     if question_delay.kind_of(item) != "issue" or item.get("assignees") or item.get("assignee"):
         return None
-    if READY not in labels or CLAIMED in labels or str(item.get("state", "open")).lower() != "open":
+    if READY not in labels or labels & {CLAIMED, ATTENTION} or str(item.get("state", "open")).lower() != "open":
         return None
     return sla.Ticket(number, labels, opened)
 
@@ -190,11 +197,12 @@ def finish(project: Path, reason: str) -> int:
 
 def spawn(argv: list[str], cwd: Path, env: Mapping[str, str]) -> int:
     """Start the agent apart from the tick, with no input and no output of its own, and answer its pid at once."""
-    process = subprocess.Popen(  # noqa: S603 - the project's own command, a protected key
-        argv, cwd=cwd, env=dict(env), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        start_new_session=os.name != "nt",
-        creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0),
-    )  # fmt: skip
+    try:
+        process = subprocess.Popen(argv, cwd=cwd, env=dict(env), **handoff_relay.detached())  # noqa: S603 - a protected key
+    except OSError:
+        if not handoff_relay.WINDOWS:
+            raise
+        process = subprocess.Popen(argv, cwd=cwd, env=dict(env), **handoff_relay.detached(breakaway=False))  # noqa: S603
     return process.pid
 
 
@@ -271,12 +279,14 @@ class Dispatcher:
         argv = self.command(number, item, name)
         if argv is None:
             return False
-        env = self.environment(number)
         try:
+            env = self.environment(number)
             agent_lock.claim(self.root, ticket, os.getpid(), name)
         except agent_lock.LockHeld as held:
             print(f"CLAIM: #{number} laissé : {held}")
             return False
+        except OSError as error:  # nothing was claimed: the lock file and the env file are the tick's own
+            raise Failure(f"revendication de #{number} impossible : {error}", None) from error
         done: list[tuple[str, Callable[[], str]]] = []
         pid: int | None = None
         try:
@@ -299,7 +309,7 @@ class Dispatcher:
         except Exception as error:  # noqa: BLE001 - whatever stops the claim undoes it, then the tick stops
             if pid is not None:
                 self.stop(pid)
-            self.undo(number, done)
+            self.undo(number, done, keep_lock=relaunch is not None)
             reason = "gh" if isinstance(error, (RuntimeError, ValueError)) else None
             raise Failure(f"revendication de #{number} défaite : {error}", reason) from error
         dispatch_trace.write("relaunch" if relaunch else "claim", self.project, ticket=number, attempt=(relaunch or 0) + 1)
@@ -307,15 +317,20 @@ class Dispatcher:
         self.started.append(number)
         return True
 
-    def undo(self, number: int, done: list[tuple[str, Callable[[], str]]]) -> None:
-        """Undo what the tick set, last first, the lock after the rest; a step that fails is named, the others still run."""
+    def undo(self, number: int, done: list[tuple[str, Callable[[], str]]], keep_lock: bool = False) -> None:
+        """Undo what the tick set, last first, the lock after the rest; a step that fails is named, the others still run.
+
+        A relaunch keeps the lock: it names the tick, dead once the tick ends, so the next tick sees a dead agent and
+        counts again; without it the ticket would stay claimed, with no lock, and no tick would take it up.
+        """
         left: list[str] = []
         for what, step in reversed(done):
             try:
                 step()
             except (RuntimeError, ValueError):
                 left.append(what)
-        agent_lock.release(self.root, str(number))
+        if not keep_lock:
+            agent_lock.release(self.root, str(number))
         if left:
             print(f"CLAIM: #{number} défait en partie : {' et '.join(left)} à retirer à la main", file=sys.stderr)
 
@@ -333,8 +348,9 @@ class Dispatcher:
     def review(self, item: dict) -> int | None:
         """What a claimed ticket needs: the number of its next relaunch, or None (alive, left alone, capped, waiting).
 
-        A ticket is dead when its lock is, or when it has none and its assignee is the agent's. A lock that is alive or
-        unreadable, and a ticket the human holds, are left alone. A PR that closes the ticket and is merged ends it;
+        A ticket is dead when its lock is, or when it has none and its assignee is `agent-login` (the account of a token
+        is no proof: a long session may run under it). A lock that is alive or unreadable, and a ticket the human holds,
+        are left alone. A PR that closes the ticket and is merged ends it;
         an open PR with `needs-your-attention` waits for a human, and so does a ticket that carries the label itself.
         """
         number = item.get("number")
@@ -342,7 +358,8 @@ class Dispatcher:
             return None
         state = agent_lock.status(self.root, str(number))
         assignees = [str(who.get("login", "")).lower() for who in item.get("assignees") or [] if isinstance(who, dict)]
-        if state in ("alive", "unreadable") or (state == "absent" and self.login().lower() not in assignees):
+        agent = [line.strip().lower() for line in self.config.get(agent_identity.LOGIN_KEY, [])]
+        if state in ("alive", "unreadable") or (state == "absent" and not set(agent) & set(assignees)):
             return None
         for pull in self.pulls_of(number):
             labels = question_delay.label_names(pull)
