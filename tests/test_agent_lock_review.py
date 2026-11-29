@@ -19,7 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 import support  # noqa: F401  (puts the plugin's hooks and scripts on the import path)
-from agent_lock import REVIEW_POLL, locks_dir, main, occupied, session_pid, status
+from agent_lock import REVIEW_POLL, LockHeld, locks_dir, main, occupied, session_pid, status
 from handoff_header import parent_pid
 
 
@@ -148,6 +148,26 @@ class Review(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn(f"pid {first}", out)
 
+    def test_a65_a_review_from_a_linked_worktree_waits_for_the_one_held_from_the_main_checkout(self) -> None:
+        """F-0003 A65: agents run in worktrees; the turn is the project's, keyed by its main checkout, whichever folder names it."""
+        first, second = self.session(), self.session()
+        git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+        shutil.rmtree(self.repo / ".git")
+        for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "i"], ["worktree", "add", "-q", "--detach", str(self.home / "tree")]):
+            subprocess.run([*git, *args], check=True, capture_output=True)
+        self.assertEqual(self.run_as(first, "take-review", str(self.repo))[0], 0)
+        code, out = self.run_as(second, "take-review", str(self.home / "tree"))
+        self.assertEqual((code, f"pid {first}" in out), (1, True))
+        self.assertEqual(self.run_as(second, "release-review", str(self.home / "tree"))[0], 1, "the same turn: not the holder's")
+        self.assertEqual(self.run_as(first, "release-review", str(self.home / "tree"))[0], 0, "freed from the worktree it was taken from the main checkout")
+
+    def test_a65_a_turn_freed_between_the_refusal_and_the_read_is_exit_1_not_an_unreadable_file(self) -> None:
+        """F-0003 A65: nothing is on disk after the refusal (the holder released): a retry, never the code 2 of a broken file."""
+        clock = iter([0.0, 9.0])
+        with mock.patch("agent_lock.claim", side_effect=LockHeld("racing")):
+            code, out = self.run_as(self.session(), "take-review", str(self.repo), "--wait", "8", clock=lambda: next(clock))
+        self.assertEqual(code, 1, out)
+
     def test_a65_a_wrong_call_exits_2_and_a_release_with_no_turn_exits_1(self) -> None:
         """F-0003 A65: no project, a delay that is no number, no session to name the holder: exit 2; nothing to free: exit 1."""
         first = self.session()
@@ -178,6 +198,10 @@ class Review(unittest.TestCase):
         links = {os.getpid(): 900001, 900001: 900002, 900002: 900001}
         with mock.patch("agent_lock.handoff_header.parent_pid", side_effect=links.get):
             self.assertIsNone(session_pid())
+        (self.home / ".claude" / "sessions").mkdir(parents=True)
+        (self.home / ".claude" / "sessions" / "900002.json").write_text("{}", encoding="utf-8")  # the grandparent alone is a session
+        with mock.patch("agent_lock.handoff_header.parent_pid", side_effect={os.getpid(): 900001, 900001: 900002, 900002: 1}.get):
+            self.assertEqual(session_pid(), 900002, "the walk goes past the first ancestor")
 
 
 class Skill(unittest.TestCase):
