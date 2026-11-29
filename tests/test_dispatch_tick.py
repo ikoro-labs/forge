@@ -80,6 +80,8 @@ class Gh:
             return json.dumps([item for item in self.issues.values() if wanted in [x["name"] for x in item["labels"]]])
         number = int(parts[1])
         issue = self.issues[number]
+        if len(parts) == 2:
+            return json.dumps(issue)
         if parts[2] == "comments":
             if method == "POST":
                 self.comments.setdefault(number, []).append(field)

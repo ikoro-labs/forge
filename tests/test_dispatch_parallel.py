@@ -38,13 +38,26 @@ class Probing(Launch):
         return super().__call__(argv, cwd, env)
 
 
-class Worktrees(ClaimCase):
+class Base(ClaimCase):
     def home(self, where: Path) -> Path:
         return where.parent / "home"
 
     def lock_fields(self, where: Path, number: int | str) -> dict:
         return json.loads(self.lock_file(where, number).read_text(encoding="utf-8"))
 
+    def trees(self, where: Path) -> list[str]:
+        """The worktrees git lists for the project, the main checkout first."""
+        listing = git(where, self.home(where), "worktree", "list", "--porcelain")
+        return [line.removeprefix("worktree ") for line in listing.splitlines() if line.startswith("worktree ")]
+
+    def leave_tree(self, where: Path, number: int | str = 12) -> Path:
+        """The tree an earlier launch left for ticket `number`, detached at `origin/main`."""
+        folder = Path(os.path.realpath(where)) / ".claude" / "worktrees" / f"forge-dispatch-{number}"
+        git(where, self.home(where), "worktree", "add", "-q", "--detach", str(folder), "origin/main")
+        return folder
+
+
+class Worktrees(Base):
     def test_a63_three_places_and_five_tickets_of_distinct_zones_launch_three_agents_in_three_worktrees(self) -> None:
         """F-0003 A63: each agent starts in its own linked worktree at `origin/main`, and its lock records the path."""
         with project(world(slots="3")) as where:
@@ -61,11 +74,6 @@ class Worktrees(ClaimCase):
                 self.assertEqual(self.lock_fields(where, number)["worktree"], str(folder))
                 self.assertEqual(folder.name, f"forge-dispatch-{number}", "outside the `agent-*` prefix")
                 self.assertEqual(folder.parent, root / ".claude" / "worktrees")
-
-    def trees(self, where: Path) -> list[str]:
-        """The worktrees git lists for the project, the main checkout first."""
-        listing = git(where, self.home(where), "worktree", "list", "--porcelain")
-        return [line.removeprefix("worktree ") for line in listing.splitlines() if line.startswith("worktree ")]
 
     def test_a63_a_claim_that_fails_removes_its_worktree_as_it_removes_its_claim(self) -> None:
         """F-0003 A63, A46 (Q9): the tree exists when the agent starts, and is gone once the claim is undone, code 1."""
@@ -89,8 +97,7 @@ class Worktrees(ClaimCase):
         """F-0003 A63 (Q9): an earlier launch's tree holds work; a new claim starts in it and a failed one leaves it."""
         for fail in (None, OSError("no such program")):
             with self.subTest(fail=fail), project(world()) as where:
-                folder = Path(os.path.realpath(where)) / ".claude" / "worktrees" / "forge-dispatch-12"
-                git(where, self.home(where), "worktree", "add", "-q", "--detach", str(folder), "origin/main")
+                folder = self.leave_tree(where)
                 (folder / "notes.txt").write_text("unpushed work", encoding="utf-8")
                 self.launch = Probing(pid=self.agent_pid(), fail=fail)
                 code, out, err, _ = self.tick(where, Gh([ticket(12)]))
@@ -123,6 +130,73 @@ class Worktrees(ClaimCase):
             self.assertIn("git worktree a échoué", err)
             self.assertEqual((gh.writes(), self.launch.calls), ([], []))
             self.assertFalse(self.lock_file(where, 12).exists())
+
+
+class Sweeping(Base):
+    """A tree goes only when its ticket is closed, no agent holds it, nothing in it is uncommitted, and its commit is pushed."""
+
+    def closed(self, *numbers: int) -> Gh:
+        gh = Gh([ticket(number, labels=()) for number in numbers])
+        for number in numbers:
+            gh.issues[number]["state"] = "closed"
+        return gh
+
+    def test_q9_the_tree_of_a_closed_ticket_that_is_clean_and_pushed_is_removed(self) -> None:
+        """F-0003 A63 (Q9): clean, and its commit is on a remote branch: the tick removes it; a pushed branch counts."""
+        with project(world()) as where:
+            at_main, pushed = self.leave_tree(where, 5), self.leave_tree(where, 6)
+            (pushed / "f.txt").write_text("done", encoding="utf-8")
+            git(pushed, self.home(where), "add", "f.txt")
+            git(pushed, self.home(where), "commit", "-q", "-m", "work")
+            git(where, self.home(where), "update-ref", "refs/remotes/origin/feat/six", git(pushed, self.home(where), "rev-parse", "HEAD").strip())
+            code, out, err, _ = self.tick(where, self.closed(5, 6))
+            self.assertEqual(code, 0, err)
+            self.assertEqual(self.trees(where), [os.path.realpath(where)])
+            self.assertFalse(at_main.exists())
+        self.assertIn("#5 : arbre de travail retiré", out)
+
+    def test_q9_a_tree_that_is_not_clean_pushed_and_closed_is_left_and_the_reason_said(self) -> None:
+        """F-0003 A63 (Q9): the ticket open, an agent alive, an untracked file, a change to a tracked file, an unpushed commit."""
+        with project(world()) as where:
+            home = self.home(where)
+            trees = {number: self.leave_tree(where, number) for number in (1, 2, 3, 4, 5)}
+            (trees[3] / "new.txt").write_text("x", encoding="utf-8")
+            (trees[4] / "README.md").write_text("changed", encoding="utf-8")
+            (trees[5] / "f.txt").write_text("x", encoding="utf-8")
+            git(trees[5], home, "add", "f.txt")
+            git(trees[5], home, "commit", "-q", "-m", "unpushed")
+            self.put_lock(where, 2, live=True)
+            gh = self.closed(2, 3, 4, 5)
+            gh.issues[1] = ticket(1, labels=())
+            code, out, err, _ = self.tick(where, gh)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(len(self.trees(where)), 6, "all five stay")
+        for number, why in ((3, "changements non validés"), (4, "changements non validés"), (5, "commits non poussés")):
+            self.assertIn(f"#{number} laissé : {why}", out)
+
+    def test_q9_a_folder_that_is_not_a_dispatcher_tree_is_never_read_or_removed(self) -> None:
+        """F-0003 A63 (Q9): the `agent-*` trees are the cleanup hook's, and a name that is no ticket number is nobody's."""
+        with project(world()) as where:
+            base = Path(os.path.realpath(where)) / ".claude" / "worktrees"
+            for name in ("agent-abc", "forge-dispatch-x", "forge-dispatch-9"):
+                (base / name).mkdir(parents=True)  # no `.git` file in any: none is a linked worktree
+            code, _, err, gh = self.tick(where)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(len(list(base.iterdir())), 3)
+            self.assertEqual([call for call in gh.calls if "issues/" in call[-1] and "?" not in call[-1]], [])
+
+    def test_q9_a_tree_git_cannot_remove_stays_and_a_gh_read_that_fails_exits_1(self) -> None:
+        """F-0003 A63, A46: a locked tree is named, not an error; a ticket `gh` cannot read stops the tick with code 1."""
+        with project(world()) as where:
+            folder = self.leave_tree(where)
+            git(where, self.home(where), "worktree", "lock", str(folder))
+            code, out, err, _ = self.tick(where, self.closed(12))
+            self.assertEqual(code, 0, err)
+            self.assertIn("#12 laissé : git worktree a échoué", out)
+            self.assertTrue(folder.exists())
+            code, out, err, _ = self.tick(where, Gh(fail_on=("issues/12",)))
+            self.assertEqual(code, 1, out)
+            self.assertIn("gh en échec", err)
 
 
 if __name__ == "__main__":

@@ -585,6 +585,35 @@ class Dispatcher:
             return made + 1
         return None
 
+    def sweep(self) -> None:
+        """Remove the worktree of each closed ticket that no agent holds, is clean and has its commit pushed (Q9).
+
+        A tree that fails one of these stays, with the reason on the output: a tree is never forced away, since an
+        agent's unpushed work lives only there. A `gh` read that fails stops the tick (`Failure`).
+        """
+        for path in sorted((self.root / ".claude" / "worktrees").glob(f"{WORKTREE_PREFIX}*")):
+            number = path.name.removeprefix(WORKTREE_PREFIX)
+            if not number.isdigit() or not (path / ".git").is_file() or agent_lock.status(self.root, number) in ("alive", "unreadable"):
+                continue
+            try:
+                item = question_delay.read_item(self.run_gh, self.project, int(number))
+            except (RuntimeError, ValueError) as error:
+                raise Failure(f"gh en échec : {error}") from error
+            if str(item.get("state", "open")).lower() != "closed":
+                continue
+            try:
+                if self.git("status", "--porcelain", folder=path).strip():
+                    why = "changements non validés"
+                elif not self.git("branch", "-r", "--contains", "HEAD", folder=path).strip():
+                    why = "commits non poussés"
+                else:
+                    self.git("worktree", "remove", str(path))
+                    print(f"ARBRE: #{number} : arbre de travail retiré")
+                    continue
+            except OSError as error:
+                why = str(error)
+            print(f"ARBRE: #{number} laissé : {why}")
+
     def settle(self, delay_text: str) -> None:
         """A dead `q-<n>` lock: a ticket that still waits gets a reminder (never a second decider), then the lock goes."""
         for path in sorted(agent_lock.locks_dir(self.root).glob("q-*.json")):
@@ -728,6 +757,7 @@ def tick(project: Path, run: Runner, launch: Launcher, stop: Stopper, now: datet
     try:
         boss.run(ordered, items, claimed, free)
         code = boss.questions(now or datetime.now(timezone.utc))
+        boss.sweep()
     except Failure as failure:
         print(f"TICK: {failure}", file=sys.stderr)
         code, reason = GH_FAILED, failure.reason
