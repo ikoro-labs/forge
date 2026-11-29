@@ -365,6 +365,8 @@ class Ticking(ClaimCase):
             "still waiting for the delay": (base, qworld(delay="100000 j")),
             "question older than the last reminder": ((base[0], base[1], base[2] + [reminded]), qworld()),
             "no question comment": (self.question(body="Just a remark."), qworld()),
+            "question at the very instant of the last reminder": ((base[0], base[1], base[2] + [comment("Rappel (question-default-delay) : nobody answered")]), qworld()),
+            "no recommendation line": (self.question(body="Question : q only\nDécideur : staff-engineer"), qworld()),
         }
         for name, (found, files) in cases.items():
             with self.subTest(name), project(files) as where:
