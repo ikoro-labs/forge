@@ -36,6 +36,10 @@ matrice la donne à un agent, sinon un rappel. Choisi par l'humain le 2026-11-28
 
 - `question-default-delay` : `10 min`
 
+Le délai entre deux passes du répartiteur, que la minuterie du poste lit (demande de l'humain du 2026-11-29).
+
+- `dispatch-tick` : `15 min`
+
 ## Domaines et règles du dépôt
 
 - `domain-rules` : `.claude/rules/forge.md`
