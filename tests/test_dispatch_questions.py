@@ -255,12 +255,31 @@ class Runner(ClaimCase):
             code, out = self.run_it(where, gh, execute, sleep=attach, own=False)
         self.assertEqual((code, len(sleeps), len(execute.calls)), (0, 1, 1), out)
 
-    def test_a_the_lock_is_freed_when_the_runner_fails_on_something_unforeseen(self) -> None:
-        """F-0003 (letter a): the `finally` of the runner."""
+    def test_d_a_decider_that_cannot_start_leaves_a_reminder_and_frees_the_lock(self) -> None:
+        """F-0003 (letter d): `OSError` of the launch is a decider without a verdict: the human is told."""
+        gh = self.world()
         with project(qworld()) as where:
-            with self.assertRaises(OSError):
-                self.run_it(where, self.world(), Decider(fail=OSError("no such program")))
+            code, out = self.run_it(where, gh, Decider(fail=OSError("no such program")))
             self.assertTrue(self.lock_gone(where))
+        self.assertEqual(code, 0, out)
+        self.assertTrue(gh.sent[0].startswith("Rappel (question-default-delay)"), gh.sent)
+        self.assertNotIn("no such program", gh.sent[0])
+
+    def test_d_once_the_decider_started_a_failure_keeps_the_lock_so_that_the_next_tick_settles_it(self) -> None:
+        """F-0003 (letter d): neither decision nor reminder got through: the lock stays, a second decider is never paid."""
+        cases = {"write fails": (self.world(fail_on=("body=",)), Decider()), "unforeseen": (self.world(), Decider(fail=RuntimeError("boom")))}
+        for name, (gh, execute) in cases.items():
+            with self.subTest(name), project(qworld()) as where:
+                code, out = self.run_it(where, gh, execute)
+                self.assertFalse(self.lock_gone(where))
+            self.assertEqual((code, len(execute.calls), gh.sent), (1, 1, []), out)
+
+    def test_d_a_gh_failure_before_the_decider_frees_the_lock(self) -> None:
+        """F-0003 (letter d): nothing was started: the next tick may try again."""
+        with project(qworld()) as where:
+            code, out = self.run_it(where, self.world(fail=True), Decider())
+            self.assertTrue(self.lock_gone(where))
+        self.assertEqual(code, 1, out)
 
     def test_e_a_key_absent_means_no_decider_and_nothing_written_on_github(self) -> None:
         """F-0003 A62 (letter e): without `question-default-delay` or `run-limits` the runner decides nothing."""

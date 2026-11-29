@@ -317,73 +317,84 @@ def holds(root: Path, key: str, sleep: Callable[[float], None]) -> bool:
     return False
 
 
-def decide(root: Path, number: int, decider: str, run: Runner, execute: Executor) -> int:
-    """Ask `decider` the question of ticket `number`, then apply its verdict; the exit code of the runner."""
+def decide(root: Path, number: int, decider: str, run: Runner, execute: Executor) -> tuple[int, bool]:
+    """Ask `decider` the question of ticket `number`, then apply its verdict: the exit code, and whether to keep the lock.
+
+    The lock stays only when the decider was started and neither a decision nor a reminder got through: the runner ends,
+    the lock turns dead, and the next tick settles it with a reminder instead of paying a second decider.
+    """
     try:
         config = usine.read_config_at(root, usine.MAIN_REF)
         loaded = question_delay.delay_of(config.get(question_delay.KEY))
         memory, timeout = bounded_run.key_limits(config)
     except (OSError, ValueError) as error:  # `ConfigUnreadable` is an `OSError`, `DelayError` a `ValueError`
         print(f"QUESTION: clé illisible : {error}", file=sys.stderr)
-        return UNREADABLE
+        return UNREADABLE, False
     if loaded is None or memory is None or timeout is None:
         name = question_delay.KEY if loaded is None else "run-limits"
         print(f"QUESTION: sans objet (clé `{name}` absente) : #{number} n'est pas décidé")
-        return DONE
+        return DONE, False
     delay_text = loaded[1]
     try:
         asked = g5_of(question_delay.gh_list(run, root, f"{ISSUES}/{number}/comments?per_page=100"), account(config, run, root))
         waiting = question_delay.waits(question_delay.read_item(run, root, number))
     except (RuntimeError, ValueError) as error:
         print(f"QUESTION: gh en échec : {error}", file=sys.stderr)
-        return GH_FAILED
+        return GH_FAILED, False
     if asked is None or not waiting:
         print(f"QUESTION: #{number} laissé : aucune question d'un agent à décider, ou le ticket n'attend plus")
-        return DONE
+        return DONE, False
     argv = [
         sys.executable, str(BOUNDED), "--memory-mb", str(memory), "--timeout", str(timeout), "--",
         "claude", "-p", "--agent", f"forge:{decider}", "-n", f"forge-dispatch-q-{number}", "--output-format", "json",
         prompt_of(number, asked, delay_text),
     ]  # fmt: skip
-    code, printed = execute(argv, root, {**os.environ, "CLAUDE_PROJECT_DIR": str(root)})
-    if code == bounded_run.BUDGET:
-        print(f"QUESTION: #{number} laissé : le poste est hors budget, le tick suivant réessaie")
-        return DONE
-    why, result = verdict_of(code, printed)
     try:
+        try:
+            code, printed = execute(argv, root, {**os.environ, "CLAUDE_PROJECT_DIR": str(root)})
+            why, result = verdict_of(code, printed)
+        except OSError:  # the text of the error is not written on a public ticket
+            code, why, result = 0, "le décideur n'a pas pu être lancé", ""
+        if code == bounded_run.BUDGET:
+            print(f"QUESTION: #{number} laissé : le poste est hors budget, le tick suivant réessaie")
+            return DONE, False
         item = question_delay.read_item(run, root, number)
         if not question_delay.waits(item):
             print(f"QUESTION: #{number} laissé : le ticket n'attend plus, rien n'est écrit")
-            return DONE
+            return DONE, False
         if why is None:
             try:
                 question_delay.route_verdict(result, item, decider, delay_text, run, root, True)
+                return DONE, False
             except parse_output.OutputError:
                 why = "le verdict du décideur ne se lit pas"
-            else:
-                return DONE
         question_delay.apply(question_delay.reminder(item, why, delay_text), run, root)
-    except (RuntimeError, ValueError) as error:
-        print(f"QUESTION: gh en échec : {error}", file=sys.stderr)
-        return GH_FAILED
+    except Exception as error:  # noqa: BLE001 - the decider ran: whatever else fails keeps the lock, for the next tick to settle
+        found = error if isinstance(error, (RuntimeError, ValueError)) else type(error).__name__
+        print(f"QUESTION: #{number} : échec après le décideur, verrou gardé : {found}", file=sys.stderr)
+        return GH_FAILED, True
     print(f"QUESTION: #{number} : {why} ; rappel posé")
-    return DONE
+    return DONE, False
 
 
 def answer(project: Path, number: int, decider: str, run: Runner, execute: Executor, sleep: Callable[[float], None] = time.sleep) -> int:
     """The runner the tick launches for a due question (`dispatch.py question`): decide it, then free its own lock.
 
-    The lock `q-<n>` is freed in a `finally`, and only once it names this process: one that names another is left.
+    The lock `q-<n>` is freed only once it names this process (one that names another is left), and in every case
+    but one: the decider ran and no decision or reminder got through (`decide` says so).
     """
     root, key = Path(handoff_header.main_checkout_path(project)), f"q-{number}"
     if not holds(root, key, sleep):
         print(f"QUESTION: #{number} laissé : le verrou `{key}` n'est pas à ce processus")
         return DONE
+    keep = False
     try:
-        return decide(root, number, decider, run, execute)
+        code, keep = decide(root, number, decider, run, execute)
+        return code
     finally:
-        with contextlib.suppress(OSError):
-            agent_lock.release(root, key)
+        if not keep:
+            with contextlib.suppress(OSError):
+                agent_lock.release(root, key)
 
 
 class Failure(Exception):
