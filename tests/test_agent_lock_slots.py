@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 import support  # noqa: F401  (puts the plugin's hooks and scripts on the import path)
-from agent_lock import occupied
+from agent_lock import held, occupied, parse, status
 from handoff_header import process_start
 
 
@@ -74,6 +74,21 @@ class OccupiedPlaces(unittest.TestCase):
         self.lock("11", os.getpid())
         self.lock("q-12", os.getpid())
         self.assertEqual(occupied(self.repo), 1)
+
+    def test_c07_a_lock_that_holds_no_object_is_unreadable_not_a_crash(self) -> None:
+        """F-0003 C07: `[]`, `1`, `"x"` and `null` are valid JSON, not a lock: `parse` says None, and nothing that reads one raises. It passes on the base (`fields["ticket"]` already raised TypeError there); killed by `isinstance(fields, dict)` becoming `False`."""
+        for text in ("[]", "1", '"x"', "null"):
+            with self.subTest(text=text):
+                self.assertIsNone(parse(text.encode()))
+                self.lock("11", os.getpid(), text=text)
+                self.assertEqual((held(self.repo), status(self.repo, "11"), occupied(self.repo)), ([], "unreadable", 1))
+
+    def test_c07_the_review_turn_is_not_a_lock_of_an_agent_for_the_sessions_that_read_held(self) -> None:
+        """F-0003 A65 (C07): `held` feeds `other_sessions` and the stop hook, which take a pid in it for a dispatcher's agent: not the review's."""
+        self.lock("review", os.getpid())
+        self.lock("q-12", os.getpid())
+        self.lock("11", os.getpid())
+        self.assertEqual(sorted(lock.ticket for lock in held(self.repo)), ["11", "q-12"])
 
     def test_c07_the_locks_of_another_project_are_not_counted(self) -> None:
         """F-0003 A41 (C07): the places are the project's own."""

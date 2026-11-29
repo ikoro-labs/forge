@@ -8,6 +8,10 @@ agent's pid over it (`attach`); this module reads it, so that `handoff_header.ot
 dispatcher's agent from a session of the human, and a pinned agent (`forge:feature-build --ticket`) checks (`own`)
 and frees (`release`) its own lock, from the command line.
 
+A review of `forge:qc` takes the lock `review.json` of the same folder (`take_review`, held by the session's pid): one
+review at a time per project, whose turn a dead session frees like a dead agent's ticket. It names no ticket, so it
+takes none of the places of `occupied`.
+
 A lock is dead when its process is gone, or when the pid now runs another process (its start time
 differs from `start`). A lock that cannot be read names no pid: it is skipped here, which can only
 leave a session listed, the prudent side.
@@ -26,6 +30,8 @@ import json
 import os
 import re
 import sys
+import time
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -33,6 +39,8 @@ from typing import NamedTuple
 import handoff_header
 import handoff_trigger
 
+REVIEW = "review"  # the lock of the one `forge:qc` review a project runs at a time (F-0003 A65): no ticket number, no place
+REVIEW_POLL = 5.0  # seconds a review that waits sleeps between two tries
 MUTEXES = 8  # the stale takeover mutexes `claim` steps over before it gives up
 
 
@@ -45,6 +53,8 @@ class Lock(NamedTuple):
     pid: int
     start: str
     name: str
+    zones: tuple[str, ...] = ()
+    worktree: str = ""
 
     @property
     def alive(self) -> bool:
@@ -63,9 +73,13 @@ def parse(raw: bytes) -> Lock | None:
     """The lock that `raw` holds, None when it cannot be read."""
     try:
         fields = json.loads(raw.decode("utf-8"))
+        if not isinstance(fields, dict):
+            return None  # valid JSON that is no object (`[]`, `1`, `"x"`, `null`) is no lock
+        zones = fields.get("zones")
         return Lock(
             str(fields["ticket"]), int(fields["pid"]), str(fields.get("start") or ""), str(fields.get("name") or ""),
-        )
+            tuple(str(zone) for zone in zones) if isinstance(zones, list) else (), str(fields.get("worktree") or ""),
+        )  # fmt: skip
     except (ValueError, KeyError, TypeError):
         return None
 
@@ -79,13 +93,27 @@ def read(path: Path) -> Lock | None:
 
 
 def held(project: Path) -> list[Lock]:
-    """The readable locks of `project` whose process is alive."""
+    """The readable locks of `project` whose process is alive, the review turn left out.
+
+    The turn of `forge:qc` (`review.json`) is held by a session of the human as well as by an agent: it says nothing of
+    a dispatcher's agent, which is what the callers of this function ask (`handoff_header.other_sessions`, the stop hook).
+    """
     found = []
     for path in sorted(locks_dir(project).glob("*.json")):
+        if path.stem == REVIEW:
+            continue
         lock = read(path)
         if lock is not None and lock.alive:
             found.append(lock)
     return found
+
+
+def zones_held(project: Path) -> set[str]:
+    """The zones the live locks of `project` hold (F-0003 C07): the `zones` of each readable lock whose process is alive.
+
+    A lock that cannot be read names no zone, as it names no pid for `held`: it holds a place (`occupied`), not a zone.
+    """
+    return {zone for lock in held(project) for zone in lock.zones}
 
 
 def occupied(project: Path) -> int:
@@ -243,12 +271,93 @@ def release(project: Path, ticket: str) -> bool:
     return True
 
 
-def main(argv: list[str]) -> int:
+def session_pid() -> int | None:
+    """The process of the Claude Code session that runs this command, None when none can be named.
+
+    `CLAUDE_PID` when it is alive; else the nearest ancestor that has an entry in `~/.claude/sessions`. Every command of
+    one session names the same pid, which a command's own process (gone when it ends) never does.
+    """
+    owner = os.environ.get("CLAUDE_PID", "")
+    if owner.isdigit() and handoff_header.process_alive(int(owner)):
+        return int(owner)
+    seen: set[int] = set()
+    pid = handoff_header.parent_pid(os.getpid())
+    while pid is not None and pid > 1 and pid not in seen:
+        if (Path.home() / ".claude" / "sessions" / f"{pid}.json").is_file():
+            return pid
+        seen.add(pid)
+        pid = handoff_header.parent_pid(pid)
+    return None
+
+
+def take_review(
+    project: Path, pid: int, wait: float, sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
+) -> tuple[int, str]:  # fmt: skip
+    """Take the review turn of `project` for the session `pid`, waiting up to `wait` seconds; the exit code and the reason.
+
+    The session that already holds it keeps it (0). A turn held by a dead session is taken over by `claim`, as a dead
+    agent's ticket is: no release is needed when a session dies. After the wait, a turn that a session holds is 1 (the
+    skill relaunches the command); a file that still cannot be read is 2, because no relaunch will ever make it
+    readable (a session killed between the creation and the write): the output names it. A file unreadable for an
+    instant that a holder then writes is waited for like any held turn.
+    """
+    if own(project, REVIEW, {pid})[0]:
+        return 0, "tour de relecture déjà tenu par cette session"
+    deadline = clock() + wait
+    path = lock_path(project, REVIEW)
+    while True:
+        try:
+            claim(project, REVIEW, pid, "forge-qc")
+            return 0, "tour de relecture pris"
+        except LockHeld:
+            holder = read(path)
+            left = deadline - clock()
+            if left <= 0:
+                if holder is None and path.exists():
+                    return 2, f"le verrou de relecture {path} est illisible après {wait:g} s d'attente : aucune relance ne le réparera, le supprimer à la main"
+                who = f"pid {holder.pid}" if holder else "un verrou qui vient de changer"
+                return 1, f"la relecture d'une autre session tient le tour ({who}), après {wait:g} s d'attente"
+            sleep(min(REVIEW_POLL, left))
+
+
+def review_main(argv: list[str], sleep: Callable[[float], None], clock: Callable[[], float]) -> int:
+    """`take-review <project> [--wait SECONDS]` and `release-review <project>`: the turn of one `forge:qc` review.
+
+    Code 0: the turn is this session's (taken, or released). Code 1: another session holds it after the wait, or
+    there is none of this session's to release. Code 2: a wrong call, no session to name as the holder, or a turn
+    whose file stays unreadable after the wait.
+    """
+    wait = 0.0
+    if len(argv) == 4 and argv[0] == "take-review" and argv[2] == "--wait" and re.fullmatch(r"[0-9]+", argv[3]):
+        wait = float(argv[3])
+    elif len(argv) != 2 or argv[0] not in ("take-review", "release-review"):
+        print("usage: agent_lock.py take-review <project> [--wait SECONDS] | release-review <project>")
+        return 2
+    pid = session_pid()
+    if pid is None:
+        print("RELECTURE: aucune session identifiée (CLAUDE_PID absent, aucun ancêtre n'est une session) : le tour n'est pas touché")
+        return 2
+    project = Path(handoff_header.main_checkout_path(Path(argv[1])))
+    if argv[0] == "release-review":
+        ok, reason = own(project, REVIEW, {pid})
+        if ok:
+            release(project, REVIEW)
+        print(f"RELECTURE: {'tour de relecture libéré' if ok else 'rien à libérer : ' + reason}")
+        return 0 if ok else 1
+    code, reason = take_review(project, pid, wait, sleep, clock)
+    print(f"RELECTURE: {reason}")
+    return code
+
+
+def main(argv: list[str], sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> int:
     """`check <project> <ticket>` and `release <project> <ticket>`, for the pinned agent's own lock.
 
     The project may be a worktree: the locks are keyed by its main checkout. Code 0: the lock is this
     session's (and, for `release`, is removed). Code 1: it is not, and nothing is removed. Code 2: a wrong call.
+    `take-review` and `release-review` are `review_main`'s.
     """
+    if argv and argv[0] in ("take-review", "release-review"):
+        return review_main(argv, sleep, clock)
     if len(argv) != 3 or argv[0] not in ("check", "release") or not argv[2].isdigit():
         print("usage: agent_lock.py check|release <project> <ticket number>")
         return 2

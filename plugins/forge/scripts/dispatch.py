@@ -1,4 +1,4 @@
-"""The dispatcher's tick (F-0003 A40 to A46, A51 to A56, A58, A60 to A62, parts 8a to 8c of the dispatcher).
+"""The dispatcher's tick (F-0003 A40 to A46, A51 to A56, A58, A60 to A66, parts 8a to 8c and ticket 9 of the dispatcher).
 
     python dispatch.py tick <project>
 
@@ -8,12 +8,15 @@ it), `.claude/PAUSED`, the ready tickets and the claimed ones of GitHub, and the
 free. For each ticket it launches, in the order of `factory_slo.py queue`, it claims the ticket and starts one
 agent by `dispatch-command`, without waiting for it; then it writes one trace line (`dispatch_trace.py`).
 
-The claim has three holds, taken in this order: the local lock (`agent_lock.claim`, with the pid of the tick), the
-assignee (`agent-login`, else the account of the token) and the `agent-claimed` label. Once the agent runs, its pid
+The claim has four holds, taken in this order: the local lock (`agent_lock.claim`, with the pid of the tick, the
+zones of the ticket and the path of its worktree), the worktree (`git worktree add --detach` at `origin/main`, under
+`.claude/worktrees/forge-dispatch-<n>`, where the agent starts; a tree an earlier launch left is reused), the assignee
+(`agent-login`, else the account of the token) and the `agent-claimed` label. Once the agent runs, its pid
 and start time are written over the lock (`agent_lock.attach`) and one trace line says `claim`. A step that fails
-undoes the earlier ones in reverse order (the label, the assignee, then the lock), stops the tick with code 1 and
+undoes the earlier ones in reverse order (the label, the assignee, the worktree it made, then the lock), stops the tick with code 1 and
 launches nothing more; a step of the undo that fails is named on the error output, and the others still run. A
-lock held by a live process, or unreadable, is a ticket another tick is on: it is left alone.
+lock held by a live process, or unreadable, is a ticket another tick is on: it is left alone, and so is a ticket
+whose `zone:<zone>` label names a zone a live agent holds (`ZONE:` line, C07): it waits, takes no place and no lock.
 
 A claimed ticket whose agent is dead (a dead lock, or none while the assignee is `agent-login`) is relaunched from its
 branch and its PR, unless a PR that closes it is merged or its open PR waits for a human (`needs-your-attention`).
@@ -23,6 +26,8 @@ comments, it keeps no state. At `dispatch-relaunch-cap` the ticket loses `agent-
 
 Then the tick has the oldest due question of an agent decided (part 8c, A58, A60 to A62), one per tick, under the lock
 `q-<n>` and no place: a detached `dispatch.py question` runs the decider under `run-limits`, then applies its verdict.
+Last, the tick removes the worktree of each closed ticket that no agent holds, is clean and has its commit pushed
+(Q9); one that fails a condition stays, and an `ARBRE:` line says why.
 
 The keys. `dispatch-tick` (a delay, in the units of `question-default-delay`; the host's timer reads its
 value, the tick reads that it is there), `dispatch-command` and `agent-slots` (an integer above zero). A key
@@ -45,6 +50,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -86,6 +92,9 @@ READY = "ready-for-agent"
 NEEDS_INFO = "needs-info"
 DECIDERS = ("staff-engineer", "product-owner")
 CLAIMED = "agent-claimed"
+WORKTREE_PREFIX = "forge-dispatch-"  # the agent's name and its worktree's: outside `agent-*`, which the cleanup of finished agents owns
+ZONE_LABEL = "zone:"
+GIT_TIMEOUT = 60
 ATTENTION = "needs-your-attention"
 ISSUES = "repos/{owner}/{repo}/issues"
 PULLS = "repos/{owner}/{repo}/pulls"
@@ -188,6 +197,11 @@ def ready(item: dict) -> sla.Ticket | None:
     if READY not in labels or labels & {CLAIMED, ATTENTION} or str(item.get("state", "open")).lower() != "open":
         return None
     return sla.Ticket(number, labels, opened)
+
+
+def zones_of(item: dict) -> tuple[str, ...]:
+    """The zones a ticket names by its `zone:<zone>` labels, sorted (C07); a ticket with none is held by no zone."""
+    return tuple(sorted({name[len(ZONE_LABEL):] for name in question_delay.label_names(item) if name.startswith(ZONE_LABEL) and len(name) > len(ZONE_LABEL)}))
 
 
 def pause_reason(project: Path) -> str | None:
@@ -390,7 +404,7 @@ def answer(project: Path, number: int, decider: str, run: Runner, execute: Execu
 
 
 class Failure(Exception):
-    """The tick stops here with code 1. `reason` is the word of the trace line, None when it is not `gh`."""
+    """The tick stops here with code 1, or with the code a part before it already set. `reason` is the word of the trace line, None when it is not `gh`."""
 
     def __init__(self, message: str, reason: str | None = "gh") -> None:
         super().__init__(message)
@@ -441,19 +455,73 @@ class Dispatcher:
         folder.mkdir(parents=True, exist_ok=True)
         return agent_identity.agent_env(self.config, os.environ, env_path=folder / f"{stem}.sh", project=self.root)
 
+    def git(self, *args: str, folder: Path | None = None) -> str:
+        """Run `git` in `folder` (the main checkout by default); OSError with its first words when it fails."""
+        try:
+            done = subprocess.run(["git", *args], cwd=folder or self.root, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, timeout=GIT_TIMEOUT)  # a fixed argv: no shell
+        except subprocess.TimeoutExpired as error:
+            raise OSError(f"git {args[0]} n'a pas fini en {GIT_TIMEOUT} s") from error
+        if done.returncode != 0:
+            raise OSError(f"git {args[0]} a échoué : {done.stderr.strip()[:200]}")
+        return done.stdout
+
+    def worktree(self, number: int | str) -> Path:
+        return self.root / ".claude" / "worktrees" / f"{WORKTREE_PREFIX}{number}"
+
+    def make_worktree(self, path: Path) -> bool:
+        """Give the agent its own linked worktree at `origin/main` (Q9); False when an earlier launch's tree is reused."""
+        if (path / ".git").is_file():
+            return False
+        self.git("worktree", "prune")  # a registered tree whose folder is gone would refuse the new one
+        before = sorted(path.iterdir()) if path.is_dir() else None  # what was there: the undo removes nothing else
+        try:
+            self.git("worktree", "add", "--detach", str(path), usine.MAIN_REF)
+        except OSError:
+            self.discard(path, before)
+            raise
+        return True
+
+    def discard(self, path: Path, before: list[Path] | None) -> None:
+        """Remove what a failed `git worktree add` left: its registration (even a `locked` one, "initializing") and its files.
+
+        A call killed at its delay can leave a folder with a `.git` file, which no later launch would tell from a tree
+        an agent worked in. A folder that was there before the call stays, with what it held (`before`)
+        and nothing the call wrote. Best effort: the failure being raised is the one that matters.
+        """
+        for entry in (self.root / ".git" / "worktrees").glob("*"):
+            try:
+                target = (entry / "gitdir").read_text(encoding="utf-8").strip()
+            except OSError:
+                target = ""  # killed before git wrote it: only the name tells whose it is
+            if (os.path.realpath(target) == os.path.realpath(path / ".git")) if target else entry.name == path.name:
+                shutil.rmtree(entry, ignore_errors=True)
+        if before is None:
+            shutil.rmtree(path, ignore_errors=True)
+            return
+        for child in path.iterdir() if path.is_dir() else ():
+            if child in before:
+                continue
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child, ignore_errors=True)
+            else:
+                child.unlink(missing_ok=True)
+
     def start(self, number: int, item: dict, relaunch: int | None) -> bool:
         """Claim ticket `number`, or relaunch it (`relaunch` is the number of this relaunch), and start its agent.
 
-        False when the ticket is left alone (a command that cannot be filled, a lock another tick holds). A step
-        that fails undoes the earlier ones and raises `Failure`.
+        False when the ticket is left alone (a zone a live agent holds, a command that cannot be filled, a lock
+        another tick holds). A step that fails undoes the earlier ones and raises `Failure`.
         """
-        ticket, name = str(number), f"forge-dispatch-{number}"
+        if clash := sorted(set(zones_of(item)) & agent_lock.zones_held(self.root)):
+            print(f"ZONE: #{number} laissé : la zone `{clash[0]}` est tenue par un agent")
+            return False
+        ticket, name, folder = str(number), f"{WORKTREE_PREFIX}{number}", self.worktree(number)
         argv = self.command(number, item, name)
         if argv is None:
             return False
         try:
             env = self.environment(ticket)
-            agent_lock.claim(self.root, ticket, os.getpid(), name)
+            agent_lock.claim(self.root, ticket, os.getpid(), name, zones_of(item), str(folder))
         except agent_lock.LockHeld as held:
             print(f"CLAIM: #{number} laissé : {held}")
             return False
@@ -462,6 +530,8 @@ class Dispatcher:
         done: list[tuple[str, Callable[[], str]]] = []
         pid: int | None = None
         try:
+            if self.make_worktree(folder):
+                done.append(("l'arbre de travail", lambda: self.git("worktree", "remove", str(folder))))
             if relaunch is None:
                 login = self.login()
                 answer = self.write("POST", f"{number}/assignees", f"assignees[]={login}")
@@ -473,7 +543,7 @@ class Dispatcher:
             else:
                 text = f"{MARKER.format(relaunch)}\nforge-dispatch: the agent of this ticket died; relaunch {relaunch}, from its branch and its PR."
                 self.write("POST", f"{number}/comments", f"body={text}")
-            pid = self.launch(argv, self.root, env)
+            pid = self.launch(argv, folder, env)
             started = handoff_header.process_start(pid)
             if not started:
                 raise OSError(f"le pid {pid} a déjà disparu, sans heure de départ")
@@ -499,7 +569,7 @@ class Dispatcher:
         for what, step in reversed(done):
             try:
                 step()
-            except (RuntimeError, ValueError):
+            except (RuntimeError, ValueError, OSError):
                 left.append(what)
         if not keep_lock:
             try:
@@ -562,6 +632,35 @@ class Dispatcher:
         else:
             return made + 1
         return None
+
+    def sweep(self) -> None:
+        """Remove the worktree of each closed ticket that no agent holds, is clean and has its commit pushed (Q9).
+
+        A tree that fails one of these stays, with the reason on the output: a tree is never forced away, since an
+        agent's unpushed work lives only there. A `gh` read that fails stops the tick (`Failure`).
+        """
+        for path in sorted((self.root / ".claude" / "worktrees").glob(f"{WORKTREE_PREFIX}*")):
+            number = path.name.removeprefix(WORKTREE_PREFIX)
+            if not number.isdigit() or not (path / ".git").is_file() or agent_lock.status(self.root, number) in ("alive", "unreadable"):
+                continue
+            try:
+                item = question_delay.read_item(self.run_gh, self.project, int(number))
+            except (RuntimeError, ValueError) as error:
+                raise Failure(f"gh en échec : {error}") from error
+            if str(item.get("state", "open")).lower() != "closed":
+                continue
+            try:
+                if self.git("status", "--porcelain", folder=path).strip():
+                    why = "changements non validés"
+                elif not self.git("branch", "-r", "--contains", "HEAD", folder=path).strip():
+                    why = "commits non poussés"
+                else:
+                    self.git("worktree", "remove", str(path))
+                    print(f"ARBRE: #{number} : arbre de travail retiré")
+                    continue
+            except OSError as error:
+                why = str(error)
+            print(f"ARBRE: #{number} laissé : {why}")
 
     def settle(self, delay_text: str) -> None:
         """A dead `q-<n>` lock: a ticket that still waits gets a reminder (never a second decider), then the lock goes."""
@@ -706,9 +805,10 @@ def tick(project: Path, run: Runner, launch: Launcher, stop: Stopper, now: datet
     try:
         boss.run(ordered, items, claimed, free)
         code = boss.questions(now or datetime.now(timezone.utc))
+        boss.sweep()
     except Failure as failure:
         print(f"TICK: {failure}", file=sys.stderr)
-        code, reason = GH_FAILED, failure.reason
+        code, reason = code or GH_FAILED, failure.reason  # the first code that is not 0 stays: a `gh` that fails later does not hide it
     except agent_identity.IdentityError as error:
         print(f"TICK: identité illisible : {error}", file=sys.stderr)
         code = UNREADABLE
