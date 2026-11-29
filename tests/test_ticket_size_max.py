@@ -52,6 +52,15 @@ class TheCutReadsTheKey(unittest.TestCase):
         self.assertIn("jamais un ticket nouveau", size_rule())
 
 
+class EachPublishedTicketCarriesItsSize(unittest.TestCase):
+    def test_a73_each_ticket_and_each_part_carries_the_size_line(self) -> None:
+        """F-0003 A73: the cut writes `Taille estimée : <n> lignes lisibles` on every ticket and every part it publishes."""
+        rule = size_rule()
+        for phrase in ("`Taille estimée : <n> lignes lisibles`", "chaque ticket", "chaque partie"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, rule)
+
+
 class TheTemplateDocumentsTheKey(unittest.TestCase):
     def test_a72_the_template_holds_the_key_line_once(self) -> None:
         """F-0003 A72: `templates/usine.md` has one line `ticket-size-max`, with a number of lines as its value."""
