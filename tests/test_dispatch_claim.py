@@ -354,12 +354,12 @@ class Relaunching(ClaimCase):
     def test_a54_a_lock_that_is_alive_or_unreadable_is_not_relaunched(self) -> None:
         """F-0003 A54: a live pid holds the ticket; so does a lock that cannot be read (the prudent side)."""
         for text in (None, "{broken"):
-            with self.subTest(lock=text or "alive"), project(world(cap="3")) as where:
+            with self.subTest(lock=text or "alive"), project(world(cap="1")) as where:
                 path = self.lock_file(where, 12)
                 path.parent.mkdir(parents=True)
                 live = {"ticket": "12", "pid": os.getpid(), "start": process_start(os.getpid()), "name": "x"}
                 path.write_text(json.dumps(live) if text is None else text, encoding="utf-8")
-                gh = Gh([claimed()])
+                gh = Gh([claimed()], comments={12: marked(1)})  # at the cap: a dead agent would be released
                 self.tick(where, gh)
                 self.assertEqual((self.launch.calls, gh.writes()), ([], []))
 
@@ -471,6 +471,16 @@ class Relaunching(ClaimCase):
             _, out, _, _ = self.tick(where, gh)
         self.assertEqual(selected(out), [12])
         self.assertEqual(gh.assignees(20), [])
+
+    def test_a41_a_relaunch_waits_for_a_free_place_like_a_claim(self) -> None:
+        """F-0003 A41, A52: two dead agents and one place: the lower ticket is relaunched, the other is left for the next tick."""
+        gh = Gh([claimed(13), claimed(12)])
+        with project(world(cap="3", slots="1")) as where:
+            self.dead_lock(where, 12)
+            self.dead_lock(where, 13)
+            _, out, _, _ = self.tick(where, gh)
+        self.assertEqual(selected(out), [12])
+        self.assertNotIn(13, gh.comments, "no marker comment for the ticket that waits")
 
     def test_a46_a_gh_that_fails_on_the_claimed_list_launches_nothing(self) -> None:
         """F-0003 A46, section 16 (code 1): the claimed list is a read of the tick; without it nothing is claimed."""
