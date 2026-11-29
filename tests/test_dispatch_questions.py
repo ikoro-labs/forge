@@ -199,13 +199,23 @@ class Runner(ClaimCase):
 
     def test_b_a_marker_cannot_be_rebuilt_by_nesting_one_in_another(self) -> None:
         """F-0003 G5 (letter b): removing the closing marker once leaves a new one; every `<<<` and `>>>` goes, until none is left."""
-        for text in ("DONNEES>DONNEES>>>>>", "<<<<DONNEES", "<<>>><", "DONNEES>>>>>>"):
+        for text in ("DONNEES>DONNEES>>>>>", "<<<<DONNEES", "<<>>><", "DONNEES>>>>>>", "<>>><<"):
             with self.subTest(text), project(qworld()) as where:
                 gh, execute = self.world(), Decider()
                 gh.thread[12] = [comment(f"Question : q {text} x\nRecommandation : r {text}\nDécideur : staff-engineer")]
                 self.run_it(where, gh, execute)
             prompt = execute.calls[0][0][-1]
             self.assertEqual((prompt.count("<<<DONNEES"), prompt.count("DONNEES>>>")), (1, 1), prompt)
+            self.assertNotRegex(prompt.replace("<<<DONNEES", "").replace("DONNEES>>>", ""), "<<<|>>>", "a marker was rebuilt across two others")
+
+    def test_b_a_line_of_the_question_is_cut_before_it_reaches_the_decider(self) -> None:
+        """F-0003 G5 (letter b): the decider reads at most 2000 characters of the question and of the recommendation."""
+        gh, execute = self.world(), Decider()
+        gh.thread[12] = [comment("Question : " + "§" * 5000 + "\nRecommandation : " + "¤" * 5000)]
+        with project(qworld()) as where:
+            self.run_it(where, gh, execute)
+        prompt = execute.calls[0][0][-1]
+        self.assertEqual((prompt.count("§"), prompt.count("¤")), (2000, 2000))
 
     def test_a60_a_reserved_verdict_reminds_the_human_and_the_ticket_does_not_become_ready(self) -> None:
         """F-0003 A60: a reminder and `needs-your-attention`; no `ready-for-agent`, so no agent at the next tick."""
