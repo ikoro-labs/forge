@@ -89,7 +89,10 @@ elif "/statuses/" in path:
     save()
     print(json.dumps(status))
 elif path.endswith("/comments"):
-    print(json.dumps(state["comments"]))
+    # `--paginate` as some versions of `gh` write it: one list per page, end to end. Here a page is one
+    # comment, and without the option only the first page comes.
+    pages = [[each] for each in state["comments"]] or [[]]
+    print("".join(json.dumps(page) for page in (pages if "--paginate" in args else pages[:1])))
 else:
     sys.exit(1)
 """

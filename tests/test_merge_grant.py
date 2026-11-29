@@ -4,6 +4,7 @@
 """
 
 import io
+import json
 import os
 import time
 import unittest
@@ -99,6 +100,103 @@ class ProvableClick(unittest.TestCase):
                 self.assertNotIn("x {", out)
 
 
+def merges(github: grant_world.World) -> list[list[str]]:
+    return [call["args"] for call in github.calls("pr") if call["args"][0] == "merge"]
+
+
+def traces() -> list[dict[str, object]]:
+    """The `merge-grant` lines the run left on the host (`HOME` is the throwaway one of the world)."""
+    found = sorted(merge_grant.dispatch_trace.trace_dir().glob("*.jsonl"))
+    lines = [line for path in found for line in path.read_text(encoding="utf-8").splitlines()]
+    return [{name: value for name, value in json.loads(line).items() if name not in ("date", "project")}
+            for line in lines]
+
+
+class AVerifiedClick(unittest.TestCase):
+    def test_a17_a_click_on_an_accepted_head_posts_the_status_then_merges_that_head(self) -> None:
+        """F-0003 A17: ACCEPT, command 0 for the PR and head: `success` under `agent-login`, then the merge."""
+        with grant_world.world() as github:
+            code, out = run(github)
+            self.assertEqual((code, out), (0, f"GRANTED : statut `human-click` posé sur {HEAD}, PR #12 fusionnée"))
+            self.assertEqual([call["args"] for call in github.calls("click")], [["12", HEAD]])
+            [post] = github.posts()
+            self.assertEqual(post[:4], ["-X", "POST", "repos/{owner}/{repo}/statuses/" + HEAD, "-f"])
+            self.assertEqual(github.state()["statuses"], [grant_world.status()])
+            [merge] = merges(github)
+            self.assertEqual(merge[:5], ["merge", "12", "--merge", "--match-head-commit", HEAD])
+            self.assertEqual(merge[5], "--body")
+            self.assertNotIn("--delete-branch", merge)
+            self.assertEqual(github.state()["merged"], merge)
+            self.assertEqual(traces(), [{"event": "merge-grant", "pr": 12, "sha": HEAD, "outcome": "GRANTED"}])
+
+    def test_a17_the_merge_follows_merge_method(self) -> None:
+        """F-0003 A17: the declared method; a rebase takes no body; no method, no merge."""
+        for method, expected in (("squash", ["--squash", True]), ("rebase", ["--rebase", False])):
+            with self.subTest(method=method), grant_world.world() as github:
+                usine = github.project / "docs" / "agents" / "usine.md"
+                usine.write_text(f"- `merge-method` : `{method}`\n", encoding="utf-8")
+                code, out = run(github)
+                self.assertEqual(code, 0, out)
+                [merge] = merges(github)
+                self.assertEqual([merge[2], "--body" in merge], expected)
+        with grant_world.world() as github:
+            (github.project / "docs" / "agents" / "usine.md").write_text("", encoding="utf-8")
+            code, out = run(github)
+            self.assertEqual(
+                (code, out), (1, "NOT RUN : statut posé, fusion non faite : la clé `merge-method` ne nomme pas une méthode")
+            )
+            self.assertEqual(merges(github), [])
+
+    def test_a17_a_second_pass_after_a_failed_merge_merges_without_a_second_status(self) -> None:
+        """F-0003 A17: `gh pr merge` fails: NOT RUN; the next pass asks the click again and merges."""
+        with grant_world.world() as github:
+            github.change(merge_exit=1)
+            code, out = run(github)
+            self.assertEqual((code, out), (1, "NOT RUN : statut posé, fusion non faite : `gh pr merge` a échoué"))
+            github.change(merge_exit=0)
+            self.assertEqual(run(github)[0], 0)
+            self.assertEqual(len(github.posts()), 1)
+            self.assertEqual(len(github.calls("click")), 2)
+
+    def test_a17_a_status_posted_under_another_account_merges_nothing(self) -> None:
+        """F-0003 A17 and A89: the status must carry `agent-login`."""
+        with grant_world.world() as github:
+            github.change(poster="someone")
+            code, out = run(github)
+            self.assertEqual(code, 1)
+            self.assertIn("NOT RUN : le statut posé ne porte pas le compte", out)
+            self.assertEqual(merges(github), [])
+
+    def test_a22_the_merge_of_the_grant_passes_the_rules_of_guard_git(self) -> None:
+        """F-0003 A22: the status lifts `protected-path` alone: red checks, the infra guard and a closed
+        autonomy stop the merge of the run as they stop an agent's."""
+        cases: tuple[tuple[dict[str, list[str]], dict[str, object], str], ...] = (
+            ({}, {"checks_exit": 1}, "merge with checks not green"),
+            ({}, {"files": ["plugins/app/hooks/guard_pay.py", "plugins/forge/hooks/guard_git.py"]},
+             "this PR changes the infra guard"),
+            ({"agent-autonomy": []}, {}, "agent-autonomy"),
+        )
+        for keys, changes, reason in cases:
+            with self.subTest(reason), grant_world.world(keys) as github:
+                github.change(**changes)
+                code, out = run(github)
+                self.assertEqual(code, 1, out)
+                self.assertIn("NOT RUN : statut posé, fusion non faite : ", out)
+                self.assertIn(reason, out)
+                self.assertEqual(merges(github), [])
+
+    def test_a89_no_token_no_command_and_none_of_its_output_is_written(self) -> None:
+        """F-0003 A89 (and A20): neither the line printed nor the trace carries a secret."""
+        for changes, word in (({}, "GRANTED"), ({"clicks": []}, "WAITING"), ({"click_exit": 3}, "NOT RUN")):
+            with self.subTest(word=word), grant_world.world() as github:
+                github.change(**changes)
+                out = run(github)[1]
+                written = out + json.dumps(traces())
+                for secret in (APP_TOKEN, grant_world.HUMAN_TOKEN, grant_world.OUTPUT_MARKER, "click.py"):
+                    self.assertNotIn(secret, written)
+                self.assertEqual(traces(), [{"event": "merge-grant", "pr": 12, "sha": HEAD, "outcome": word}])
+
+
 class WithoutAProvenClick(unittest.TestCase):
     """No proven click for the head: no `success`, no merge."""
 
@@ -169,11 +267,11 @@ class WithoutAProvenClick(unittest.TestCase):
     def test_a17_only_an_open_pr_that_touches_a_protected_path_is_granted(self) -> None:
         """F-0003 A17: no `protected-path`, an unprotected diff or a closed PR: nothing to grant."""
         unprotected = "sans objet : aucun fichier de la PR #12 sous un chemin de la clé `protected-path`"
-        cases = (
+        cases: tuple[tuple[dict[str, list[str]], dict[str, object], int, str], ...] = (
             ({"protected-path": []}, {}, 0, "sans objet (clé `protected-path` absente)"),
             ({}, {"files": ["README.md"]}, 0, unprotected),
             ({}, {"state": "MERGED"}, 1, "NOT RUN : la PR #12 n'est pas ouverte"),
-            ({}, {"down": ["pr"]}, 1, "NOT RUN : `gh pr view` n'a pas répondu"),
+            ({}, {"down": ["pr"]}, 1, "NOT RUN : `gh pr view` a échoué"),
             ({}, {"down": ["/comments"]}, 1, "NOT RUN : les commentaires de la PR #12 sont illisibles"),
         )
         for keys, changes, expected, line in cases:

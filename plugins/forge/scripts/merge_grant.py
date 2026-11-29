@@ -4,7 +4,8 @@ Dans l'ordre : les clés (`guard_git.grant_keys`, lues sur `origin/main`) ; le j
 `agent-token-command`, que portent la commande du clic et chaque appel à GitHub, jamais celui de
 l'humain ; la PR ouverte, sous un chemin de `protected-path` ; le dernier verdict de `forge:qc` posté
 par `agent-login`, un ACCEPT de la tête ; la commande du clic pour cette PR et cette tête (code 0 : le
-clic est là ; 1 : il n'y est pas ; autre code ou pas de réponse : rien n'est prouvé).
+clic est là ; 1 : il n'y est pas ; autre code ou pas de réponse : rien n'est prouvé) ; le statut
+`success` sur la tête ; la fusion de cette tête par `merge-method`, si `guard_git` la laisse à un agent.
 
 Une ligne en sortie : `GRANTED`, `WAITING : ...`, `NOT RUN : ...` (code 1) ou `sans objet ...`. Ni un
 jeton, ni la commande du clic, ni ce qu'elle écrit n'y figure, ni dans la trace (`dispatch_trace`,
@@ -16,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -73,7 +75,7 @@ def run_gh(argv: Sequence[str], project: Path) -> str:
             errors="replace", timeout=GH_TIMEOUT_SECONDS, check=True,
         )
     except (OSError, subprocess.SubprocessError):
-        raise NotRun(f"`gh {' '.join(argv[:2])}` n'a pas répondu") from None
+        raise NotRun(f"`gh {' '.join(argv[:2])}` a échoué") from None
     return done.stdout
 
 
@@ -165,6 +167,38 @@ def _click_exit(command: str, project: Path) -> int:
         ) from None
 
 
+def _post_status(project: Path, head: str, keys: guard_git.GrantKeys, run: Run) -> None:
+    """`success` of the key's context on `head`, under `agent-login`, unless the head already bears it."""
+    if guard_git.status_granted(run(["api", guard_git.statuses_path(head)], project), keys):
+        return
+    fields = ("state=success", f"context={keys.context}", "description=Clic vérifié (forge, clé merge-grant)")
+    argv = ["api", "-X", "POST", f"repos/{{owner}}/{{repo}}/statuses/{head}"]
+    answer = run([*argv, *(word for field in fields for word in ("-f", field))], project)
+    # `guard_git` counts the status of `agent-login` only: another poster would leave the merge refused.
+    if not guard_git.status_granted(f"[{answer}]", keys):
+        raise NotRun(
+            f"le statut posé ne porte pas le compte `{keys.login}` de la clé `agent-login`,"
+            " la fusion n'est pas faite"
+        )
+
+
+def _merge(project: Path, pr: str, head: str, config: dict[str, list[str]], run: Run) -> None:
+    """Merge `head` and no other by `merge-method`, if `guard_git` lets an agent run that command.
+
+    The head branch stays: deleting it would close a PR stacked on it.
+    """
+    methods = config.get(guard_git.METHOD_KEY, [])
+    if len(methods) != 1 or methods[0] not in guard_git.MERGE_METHODS:
+        raise NotRun(f"la clé `{guard_git.METHOD_KEY}` ne nomme pas une méthode")
+    argv = ["pr", "merge", pr, f"--{methods[0]}", "--match-head-commit", head]
+    if methods[0] != "rebase":
+        argv += ["--body", f"Fusion sur un clic vérifié (clé merge-grant) de la tête {head}."]
+    refused = guard_git.command_refusal(shlex.join(["gh", *argv]), project, str(project), config)
+    if refused is not None:
+        raise NotRun(refused)
+    run(argv, project)
+
+
 def grant(project: Path, pr: str, run: Run = run_gh) -> Outcome:
     """What a pass over PR number `pr` of the project gives; it changes nothing without a proven click."""
     keys = guard_git.grant_keys(project)
@@ -195,7 +229,12 @@ def grant(project: Path, pr: str, run: Run = run_gh) -> Outcome:
             elif code != 0:
                 raise NotRun(f"la commande de `{guard_git.GRANT_KEY}` a fini en code {code}")
             else:
-                raise NotRun("le statut du clic n'est pas encore posé")
+                _post_status(project, head, keys, run)
+                try:
+                    _merge(project, pr, head, config, run)
+                except NotRun as error:
+                    raise NotRun(f"statut posé, fusion non faite : {error}") from None
+                outcome = Outcome(GRANTED, f": statut `{keys.context}` posé sur {head}, PR #{pr} fusionnée")
     except IdentityError as error:
         outcome = Outcome(NOT_RUN, f": pas de jeton d'installation, {error}")
     except NotRun as error:

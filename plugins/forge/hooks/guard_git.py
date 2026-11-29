@@ -3108,6 +3108,40 @@ def mcp_github_write(tool: object) -> bool:
     return not (action.startswith(("get_", "list_", "search_")) or action.endswith("_read"))
 
 
+def command_refusal(
+    command: str, root: Path, cwd: str | None, config: dict[str, list[str]], subagent: bool = False
+) -> str | None:
+    """`refusal` of a command as it would run in the project at `root`: its keys, its git, its `gh`.
+
+    The one reading of a real project: the hook's, and that of a script that merges
+    (`scripts/merge_grant.py`), which no rule then binds less than an agent.
+    """
+    return refusal(
+        command,
+        current_branch,
+        checks_green_via_gh(cwd),
+        cwd,
+        description=description_via_gh(cwd),
+        owner_gestures=config.get(OWNER_KEY, []),
+        budget=lambda: merge_refusal(config, state_path(root), datetime.now(tz=timezone.utc)),
+        protected_paths=config.get(PROTECTED_KEY, []),
+        changed_files=changed_files_via_gh(cwd),
+        pr_files=pr_files_via_gh(cwd),
+        gh_aliases=gh_aliases_via_gh(cwd),
+        subagent=subagent,
+        merge_method=config.get(METHOD_KEY, []),
+        commit_messages=commits_via_gh(cwd),
+        gh_api_allow=config.get(API_ALLOW_KEY, []),
+        branch_deletion_covered=lambda directory, names: bundle_covers(
+            directory or cwd, names, config.get(BUNDLE_KEY, [])
+        ),
+        autonomy=lambda gesture: autonomy_refusal(str(root), gesture),
+        tag_exists=lambda directory, name: local_tag_exists(directory or cwd, name),
+        identity=lambda gesture: identity_refusal(config, os.environ, gesture),
+        granted=granted_head_via_gh(root, cwd),
+    )
+
+
 def main() -> int:
     event = json.load(sys.stdin)
     command = str(event.get("tool_input", {}).get("command", ""))
@@ -3128,30 +3162,7 @@ def main() -> int:
         record("guard_git", reason, RULES, event, lambda: "mcp merge")
         sys.stderr.write(f"Blocked by the forge plugin (guard_git): {reason}.\n")
         return 2
-    reason = refusal(
-        command,
-        current_branch,
-        checks_green_via_gh(cwd),
-        cwd,
-        description=description_via_gh(cwd),
-        owner_gestures=config.get(OWNER_KEY, []),
-        budget=lambda: merge_refusal(config, state_path(root), datetime.now(tz=timezone.utc)),
-        protected_paths=config.get(PROTECTED_KEY, []),
-        changed_files=changed_files_via_gh(cwd),
-        pr_files=pr_files_via_gh(cwd),
-        gh_aliases=gh_aliases_via_gh(cwd),
-        subagent=bool(event.get("agent_id")),
-        merge_method=config.get(METHOD_KEY, []),
-        commit_messages=commits_via_gh(cwd),
-        gh_api_allow=config.get(API_ALLOW_KEY, []),
-        branch_deletion_covered=lambda directory, names: bundle_covers(
-            directory or cwd, names, config.get(BUNDLE_KEY, [])
-        ),
-        autonomy=lambda gesture: autonomy_refusal(str(root), gesture),
-        tag_exists=lambda directory, name: local_tag_exists(directory or cwd, name),
-        identity=lambda gesture: identity_refusal(config, os.environ, gesture),
-        granted=granted_head_via_gh(root, cwd),
-    )
+    reason = command_refusal(command, root, cwd, config, subagent=bool(event.get("agent_id")))
     if reason is None:
         return 0
     record("guard_git", reason, RULES, event, lambda: verb_of(command))
