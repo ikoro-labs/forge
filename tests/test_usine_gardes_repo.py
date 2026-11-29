@@ -19,7 +19,8 @@ GUARD_FILE = support.REPO_ROOT / "docs" / "agents" / "usine-gardes.md"
 # What this repository declares among the sensitive keys; a key it does not declare is listed in the
 # section "Clés absentes" of the guard file, with its reason.
 DECLARED = {
-    "accepting-human", "agent-autonomy", "budget-action", "e2e-run-limits", "protected-path",
+    "accepting-human", "agent-autonomy", "agent-slots", "budget-action", "dispatch-command",
+    "dispatch-relaunch-cap", "e2e-run-limits", "protected-path",
     "run-budget", "run-limits", "slo", "ticket-pr-cap", "ticket-pr-cap-exempt", "ticket-pr-cap-small",
     "ticket-pr-cap-since",
 }  # fmt: skip

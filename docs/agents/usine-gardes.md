@@ -26,6 +26,14 @@ retirant la ligne. Elle n'agit qu'une fois l'épingle montée à une version qui
 
 - `agent-autonomy` : `on`
 
+Le répartiteur (`dispatch.py tick`), allumé à la demande de l'humain du 2026-11-29 : un seul agent à la fois, une
+relance au plus, chaque agent borné à 20 $ (bornes choisies, pas mesurées ; aucun vrai agent n'a encore été lancé
+ainsi). Il agit tant que `agent-autonomy` est `on` et que `.claude/PAUSED` n'existe pas.
+
+- `dispatch-command` : `claude -p --permission-mode auto --max-budget-usd 20 --name {name} "/forge:feature-build {feature} --ticket {ticket}"`
+- `dispatch-relaunch-cap` : `1`
+- `agent-slots` : `1`
+
 ## Rejeu et contrôles
 
 La borne de toute suite et de toute sonde, lue par `plugins/forge/scripts/bounded_run.py` : la
@@ -146,8 +154,3 @@ script de la 1.22.0, ou de la tête de `main` passé à `release.py` par `--essa
 - `human-collections` : ce dépôt ne publie aucune page dont l'humain écrit une collection ; `guard_human_data`
   ne refuse rien ici (« sans objet (clé `human-collections` absente) »), et le geste de l'humain qui la
   déclare est décrit dans `docs/usine-autonome.md`.
-- `dispatch-command`, `dispatch-relaunch-cap`, `agent-slots` : ce dépôt ne déclare pas le répartiteur (ticket
-  #407). Elles disent ce que l'usine lance sans l'humain, et combien d'agents et de relances elle admet : si
-  elles étaient dans `usine.md`, qu'une PR ordinaire change, un agent écrirait sa propre commande de lancement.
-  Elles se lisent donc ici, sur `origin/main`, et le geste de les écrire revient à l'humain (chemin protégé).
-  Rien ne les lit encore ; une fois le répartiteur livré, chacune absente rendra « sans objet (clé `<nom>` absente) ».
