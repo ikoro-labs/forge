@@ -9,85 +9,86 @@ Ce dépôt a été recréé le 2026-10-23 ; l'ancien est `ikoro-labs/forge-archi
 numéros de PR et de ticket nus (`#38`) renvoient à l'ancien dépôt ; un renvoi au nouveau dépôt
 porte son nom (`ikoro-labs/forge#7`).
 
-## [Non publié]
+## [1.27.0] - 2026-11-29
 
-La clé libre `ticket-size-max` remplace le seuil de 1 000 lignes écrit en dur dans `forge:feature-design`
-(F-0003, ticket 10, partie a), et deux clés libres, `zones` et `zone-command`, rangent le travail par zone
-(partie b), puis `ticket_graph.py check` relève les chaînes de plus de 3 tickets (partie c). Pas de nouvelle
-version : la montée de version est celle de la session de publication.
+Le répartiteur de F-0003 : `dispatch.py tick` revendique les tickets prêts, lance un agent par ticket en parallèle et
+fait décider les questions échues. Le découpage d'une feature lit sa taille dans une clé, range le travail par zone et
+relève les longues chaînes. Version mineure : des clés et des scripts nouveaux, comme la 1.26.0. **Deux changements
+valent sans aucune clé :** `forge:qc` prend un tour de relecture par projet, et la coupe à 1 000 lignes disparaît d'un
+projet qui n'écrit pas `ticket-size-max` (voir « Gestes humains »). Sans ses clés, le répartiteur ne fait rien.
+Déclencheur de la clé `release-trigger` atteint (11 fusions en attente pour 1 demandée, mesuré le 2026-11-29 sur
+`a8f8cb7`).
 
-- Scripts : `dispatch.py tick <projet>` (F-0003, ticket 8, partie a) est le tick du répartiteur, côté lecture
-  seule. Il lit les clés `dispatch-tick`, `dispatch-command`, `agent-slots` et `agent-autonomy` sur `origin/main`,
-  `.claude/PAUSED`, les tickets prêts dans l'ordre de `factory_slo.py queue` et les places libres (`agent-slots`
-  moins les verrous d'un processus vivant, `agent_lock.occupied`), puis écrit la sélection et une ligne de trace
-  (`dispatch_trace.py`, liste blanche de champs, échec silencieux). **À cette partie, il ne lance, ne revendique et n'écrit
-  rien** (la partie b2 le fait) : le lancement, la revendication, le nouvel essai et les questions échues viennent aux parties
-  suivantes. Codes : 0 (passe faite, ou « sans objet »), 1 (`gh` en échec), 2 (clé illisible). Une clé absente
-  est « sans objet (clé `<nom>` absente) » et le projet garde sa session longue.
-- Scripts : la clé libre `dispatch-tick` entre dans le gabarit `usine.md`, et sa phrase « aucun script ne les
-  lit » est corrigée : seule `dispatch-relaunch-cap` reste non lue (la partie b2 la lit).
-- Tests : `tests/test_dispatch_tick.py`, `tests/test_dispatch_trace.py` et `tests/test_agent_lock_slots.py` ;
-  le tick a été essayé avec un `gh` simulé, puis comme processus avec un faux `gh`, sous Linux. Le champ
-  `issue_dependencies_summary` d'une liste de l'API REST n'a pas été relevé sur un vrai dépôt.
-- Hooks : `agent_lock.py` (F-0003, ticket 8, partie b1) pose et reprend le verrou d'un ticket. `claim` le crée par
-  `O_CREAT | O_EXCL` avec le pid du tick et lève `LockHeld` devant un verrou vivant ou illisible ; il reprend le
-  verrou d'un processus mort par un verrou de reprise, et n'enlève le fichier que s'il est encore, octet pour octet,
-  le verrou mort lu, si bien que deux ticks qui l'ont lu ne s'écartent pas l'un l'autre. `attach` écrit le pid de
-  l'agent lancé sur le verrou par un fichier temporaire et `os.replace`, et `status` dit `absent`, `alive`, `dead`
-  ou `unreadable`. Le tick les appelle depuis la partie b2 (entrée suivante).
-- Tests : `tests/test_agent_lock_claim.py`. Un test lance quatre processus qui partent ensemble sur un même verrou
-  mort : un seul gagne. Essayé sous Linux ; pas essayé sous Windows.
-- Scripts : `dispatch.py tick` (F-0003, ticket 8, partie b2) revendique et lance : le verrou local, l'assigné
-  (`agent-login`, sinon le compte du jeton) puis l'étiquette `agent-claimed`, puis `dispatch-command` sans attendre
-  l'agent, son pid écrit sur le verrou (`attach`) et une ligne de trace `claim`. Une prise qui échoue défait les
-  précédentes en ordre inverse et arrête le tick en code 1 ; un défaire qui échoue par `gh` nomme ce qui reste. Un agent
-  mort est relancé après un commentaire `<!-- forge-dispatch relaunch <n> -->` ; la clé protégée `dispatch-relaunch-cap`
-  est lue pour la première fois : au plafond (ou sans la clé) le ticket reçoit `needs-your-attention`, comme quand sa PR
-  ouverte le porte. Un ticket qui porte `needs-your-attention` n'est pas prêt (écart à C06), un verrou absent n'est
-  relancé qu'avec `agent-login`, et `spawn` reprend `handoff_relay.detached`. `docs/usine-autonome.md` et le gabarit
-  `usine.md` ne disent plus qu'il n'y a pas de répartiteur ni de lecteur de la clé.
-- Tests : `tests/test_dispatch_claim.py` : un `gh` simulé qui garde les tickets, un lancement simulé, puis le tick comme
-  processus avec un faux `gh` et un faux agent, sous Linux. Pas essayé : un vrai agent, un vrai `gh` (`-X POST` et `-X
-  DELETE` avec `-f`, l'assignation d'un compte `[bot]`) et Windows.
-- Resté dehors : l'arbre de travail de l'agent (ticket 9), les zones (ticket 10) et les questions échues (partie c).
-- Skills : `forge:feature-design` lit le seuil de coupe dans `ticket-size-max`, écrit sur chaque ticket publié
-  et sur chaque partie la ligne `Taille estimée : <n> lignes lisibles`, et coupe en parties du même ticket
-  (`Refs #n`), jamais en tickets nouveaux. Sans la clé, la taille est estimée et écrite, et la coupe est « sans
-  objet (clé `ticket-size-max` absente) » : aucun seuil n'est deviné. Les tickets publiés avant la clé et pas
-  commencés sont redécoupés au seuil ; ceux en cours gardent leurs règles.
-- Skills : les clés libres `zones` (une zone par ligne) et `zone-command` (une commande avec `{path}`) rangent le
-  travail par zone (F-0003, ticket 10, partie b). `forge:feature-design` pose sur chaque ticket publié une
-  étiquette `zone:<zone>` par zone qu'il touche ; `forge:feature-build` pose sur chaque PR rendue par un coder
-  les étiquettes de ses fichiers réels, que `zone-command` range. Une zone hors de `zones` est refusée et son
-  étiquette n'est jamais créée ; aucun script ne retire une étiquette `zone:`. Sans l'une des deux clés,
-  « sans objet (clé `<nom>` absente) » et aucune étiquette ; une ligne `zone-command` répétée fait échouer la
-  commande.
-- Scripts : `zone_labels.py` (`ticket` et `pr`) lance `gh` et `zone-command` par listes d'arguments, sans shell :
-  un nom de fichier n'est qu'un argument. Aucun script que la CI ou `forge:qc-gate` lance ne lit une étiquette
-  `zone:`. `zone_labels.py pr` va fichier par fichier, comme la spec de `zone-command` le demande : une zone hors de
-  `zones`, un code non nul ou un délai dépassé laissent la PR sans l'étiquette de ce fichier, nommé par une ligne
-  `IGNOREE: <chemin> : <raison>`, et les étiquettes des autres fichiers sont posées. Le script sort alors en code 3
-  (0 : chaque fichier lu). La première version du script refusait l'appel entier (code 1 ou 2, aucune étiquette) :
-  c'est corrigé ici, aucun projet ne déclarait encore les clés. `ticket` garde son refus entier d'une zone hors de la
-  liste.
-- Scripts : `ticket_graph.py check` (F-0003, ticket 10, partie c) mesure les chaînes du graphe `blocked_by` entre
-  les tickets donnés. Un chemin de plus de 3 tickets (seuil écrit dans le script, aucune clé) est une ligne
-  `CHAIN #a > #b > #c > #d`, et la sortie est 1 tant que le design ne porte pas, pour chaque chaîne listée, la
-  ligne `Chaîne justifiée : #a > #b > #c > #d | <raison>` qui la nomme avec une raison non vide ; le design est le
-  fichier de la nouvelle option `--design`, sans valeur par défaut. Un cycle est une ligne `CYCLE` et la sortie 1 ;
-  une chaîne de 3 tickets n'imprime rien. Les sorties de `check` sans chaîne sont celles d'avant.
-- Skills : `forge:feature-design` passe le design à `check`, dit quoi faire sur une ligne `CHAIN` (recouper ou
-  justifier) et le gabarit du design porte la ligne `Chaîne justifiée` (section 7).
-- Tests : `tests/test_ticket_chains.py` et `tests/test_ticket_chains_docs.py` ; `check` a été essayé avec un `gh`
-  simulé sous Linux, aucun vrai dépôt n'a été lu, et Windows n'est pas lancé par la CI.
-- Tests : `tests/test_ticket_size_max.py` ; le test de `forge:feature-design` de la PR ikoro-labs/forge#384 lit la clé
-  et non plus 1 000 lignes. `tests/test_ticket_zones.py` et `tests/test_zone_label_unread.py` pour les zones. Les
-  zones ont été essayées sous Linux avec un `gh` simulé et une vraie commande ; Windows n'est pas lancé par la CI,
-  et aucune étiquette n'a été posée sur un vrai dépôt.
-- Gestes humains : **un projet sans la clé `ticket-size-max` perd la coupe à 1 000 lignes** que la 1.25.0 lui
-  donnait sans clé (ikoro-labs/forge#384). Ce relâchement est voulu : aucune clé ne prend de valeur par défaut.
-  Pour la garder, le projet écrit `ticket-size-max` à `1000` dans son `docs/agents/usine.md`, clé libre qu'une PR
-  ordinaire change. Ce dépôt ne la déclare pas dans cette PR.
+- Hooks :
+  - `usine.py` range `dispatch-command`, `dispatch-relaunch-cap` et `agent-slots` parmi les clés protégées de
+    `docs/agents/usine-gardes.md` ; écrites dans `usine.md`, elles sont ignorées et un avis le dit
+    (PR ikoro-labs/forge#434).
+  - `agent_lock.py` pose, reprend et attache le verrou d'un ticket (`claim`, `attach`, `status`) : un verrou vivant ou
+    illisible tient, celui d'un processus mort est repris sans écarter un autre tick (PR ikoro-labs/forge#441). Il tient
+    aussi le tour de relecture d'un projet (`take-review`, `release-review`, PR ikoro-labs/forge#444).
+- Scripts :
+  - `dispatch.py tick <projet>` (ikoro-labs/forge#407) lit ses clés sur `origin/main`, la pause, les tickets prêts et
+    les places libres (PR ikoro-labs/forge#439), revendique (verrou, assigné, `agent-claimed`), lance `dispatch-command`
+    sans attendre l'agent, relance un agent mort jusqu'à `dispatch-relaunch-cap` puis pose `needs-your-attention`
+    (PR ikoro-labs/forge#442). Un ticket qui porte déjà cette étiquette n'est pas prêt.
+  - Le tick lance, sur la plus ancienne question échue d'un agent, un coureur détaché qui fait décider
+    `forge:staff-engineer` ou `forge:product-owner` et applique le verdict ; sans verdict lisible, un rappel et
+    `needs-your-attention` (PR ikoro-labs/forge#443).
+  - Chaque agent part dans son arbre de travail lié, sur `origin/main`, retiré une fois le ticket fermé, l'arbre propre
+    et poussé ; un ticket dont un agent vivant tient une étiquette `zone:` attend (ikoro-labs/forge#408,
+    PR ikoro-labs/forge#444).
+  - `dispatch_trace.py` écrit une ligne par passe, en champs d'une liste blanche, sans texte libre.
+  - `zone_labels.py` (`ticket` et `pr`) pose les étiquettes `zone:<zone>` des clés libres `zones` et `zone-command` :
+    l'étiquette d'une zone hors de `zones` n'est jamais créée ; sans l'une des deux, « sans objet (clé `<nom>`
+    absente) » et aucune étiquette (PR ikoro-labs/forge#437). `pr` va fichier par fichier : un fichier en faute est
+    nommé par une ligne `IGNOREE: <chemin> : <raison>`, les autres gardent leurs étiquettes et le script sort en code 3.
+    La première version du script refusait l'appel entier, aucun projet ne déclarait encore les clés
+    (PR ikoro-labs/forge#438).
+  - `ticket_graph.py check` relève les chaînes de plus de 3 tickets (`CHAIN`) et les cycles (`CYCLE`), et sort en 1 tant
+    que le design donné par `--design` ne justifie pas chaque chaîne (ikoro-labs/forge#409, PR ikoro-labs/forge#438).
+- Skills :
+  - `forge:feature-design` lit le seuil de coupe dans la clé libre `ticket-size-max`, écrit `Taille estimée : <n> lignes
+    lisibles` sur chaque ticket et chaque partie (PR ikoro-labs/forge#435), pose les étiquettes de zone et passe le
+    design à `check`, qui demande une ligne `Chaîne justifiée` dans sa section 7.
+  - `forge:feature-build` pose sur chaque PR d'un coder les zones de ses fichiers réels.
+  - `forge:qc` prend, avant tout relevé, le tour de relecture du projet : une autre session y attend son tour. Aucune
+    borne n'est écrite : une session vivante qui oublie de le libérer bloque les relectures des autres jusqu'à sa fin.
+- Tests : la suite compte 3254 tests sous Linux, 3248 passés et 6 ignorés (mesuré le 2026-11-29 sur cette PR, tête
+  `a8f8cb7` plus la version et le journal). Windows n'est pas lancé par la CI.
+- Gestes humains :
+  - **Un projet sans la clé `ticket-size-max` perd la coupe à 1 000 lignes** que la 1.25.0 lui donnait sans clé
+    (ikoro-labs/forge#384) : la coupe y est « sans objet (clé `ticket-size-max` absente) ». Ce relâchement est voulu :
+    aucune clé ne prend de valeur par défaut. Pour la garder, le projet écrit `ticket-size-max` à `1000` dans son
+    `docs/agents/usine.md`, clé libre qu'une PR ordinaire change. Ce dépôt ne la déclare pas.
+  - Pour allumer le répartiteur, l'humain écrit `dispatch-command`, `dispatch-relaunch-cap` et `agent-slots` dans
+    `docs/agents/usine-gardes.md` (chemin protégé), le projet écrit `dispatch-tick`, et un minuteur du poste lance
+    `dispatch.py tick <projet>`, jamais avant la fin de la passe précédente (`docs/usine-autonome.md`).
+- Resté dehors :
+  - Pas essayés : un vrai `claude`, un vrai `gh`, Windows. Le répartiteur a tourné sous Linux avec un faux `gh` et un
+    faux agent ; aucune étiquette `zone:` n'a été posée sur un vrai dépôt, et `check` n'a lu aucun vrai dépôt.
+  - Limites connues : un tick tué entre le lancement et l'écriture du pid laisse partir un second agent ; deux ticks qui
+    se chevauchent peuvent lire la même zone libre.
+  - ikoro-labs/forge#402, ikoro-labs/forge#410 et ikoro-labs/forge#411, derniers tickets de F-0003, ne sont pas livrés.
+  - Rien de cette version n'a été vu en marche sur un projet consommateur ; l'essai de bout en bout passe sur `a8f8cb7`,
+    tête de `main`, le 2026-11-29.
+
+### Objectifs de service
+
+État de chaque objectif au 2026-11-29.
+
+| Objectif | Cible | Fenêtre | Valeur | Budget restant | État |
+|---|---|---|---|---|---|
+| `accept-round-1` | >= 99 % | 30 j | 69.14 % | 0 % sur 1 % | épuisé |
+| `lead-time p90` | <= 1 h | 30 j | 542.2 h | 0 h sur 1 h | épuisé |
+| `release-lag p90` | <= 1 h | 30 j | 30.8 h | 0 h sur 1 h | épuisé |
+| `escaped-defects` | <= 1 % | 30 j | 0 % | 1 % sur 1 % | tenu |
+| `change-failure` | <= 1 % | 30 j | 0 % | 1 % sur 1 % | tenu |
+| `human-touch` | <= 1 % | 30 j | 31.02 % | 0 % sur 1 % | épuisé |
+| `main-green` | >= 100 % | 30 j | 96.86 % | 0 % sur 0 % | épuisé |
+| `judge-recall` | >= 99 % | 30 j | sans objet | aucun résultat du jeu de référence (option `--reference` absente) | sans objet |
+| `false-accept` | <= 0 % | 30 j | sans objet | aucun résultat du jeu de référence (option `--reference` absente) | sans objet |
+
+Aucun `escaped-defect` ouvert depuis le 2026-11-29.
 
 ## [1.26.0] - 2026-11-29
 
