@@ -19,7 +19,8 @@ GUARD_FILE = support.REPO_ROOT / "docs" / "agents" / "usine-gardes.md"
 # What this repository declares among the sensitive keys; a key it does not declare is listed in the
 # section "Clés absentes" of the guard file, with its reason.
 DECLARED = {
-    "accepting-human", "agent-autonomy", "budget-action", "e2e-run-limits", "protected-path",
+    "accepting-human", "agent-autonomy", "agent-login", "agent-token-command", "budget-action",
+    "e2e-run-limits", "protected-path",
     "run-budget", "run-limits", "slo", "ticket-pr-cap", "ticket-pr-cap-exempt", "ticket-pr-cap-small",
     "ticket-pr-cap-since",
 }  # fmt: skip
@@ -66,6 +67,8 @@ class TheGuardFileHoldsTheSensitiveKeys(unittest.TestCase):
         self.assertEqual(config["run-budget"], ["4096 | 12 | 2 | 300"])
         self.assertEqual(config["e2e-run-limits"], ["2000 | 1800"])
         self.assertEqual(config["agent-autonomy"], ["on"])
+        self.assertEqual(config["agent-login"], ["ikoro-labs-agents[bot]"])
+        self.assertEqual(config["agent-token-command"], ["agent-app token ikoro-labs forge"])
         self.assertEqual(config["accepting-human"], ["kevin_simo | ikoro-labs"])
         self.assertEqual(len(config["slo"]), 9)
         self.assertEqual(config["budget-action"], [f"{line.split(' | ')[0]} | alert" for line in config["slo"]])
