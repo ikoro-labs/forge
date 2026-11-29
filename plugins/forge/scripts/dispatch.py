@@ -18,6 +18,11 @@ launches nothing more; a step of the undo that fails is named on the error outpu
 lock held by a live process, or unreadable, is a ticket another tick is on: it is left alone, and so is a ticket
 whose `zone:<zone>` label names a zone a live agent holds (`ZONE:` line, C07): it waits, takes no place and no lock.
 
+Each run of `dispatch-command` waits two hours, not ten minutes, for idle background work (`BACKGROUND_CEILING`), and
+starts through `dispatch.py run <project> <n> <attempt> <command as JSON>`, a process apart that is its parent: it
+hands its pid back to the tick (the pid locked and stopped is the command's own), waits for it, then writes the `end`
+line of the trace, with the cost and the kind of result when the command printed them as JSON.
+
 A claimed ticket whose agent is dead (a dead lock, or none while the assignee is `agent-login`) is relaunched from its
 branch and its PR, unless a PR that closes it is merged or its open PR waits for a human (`needs-your-attention`).
 A comment with the marker `<!-- forge-dispatch relaunch <n> -->` is posted before each relaunch; the tick counts those

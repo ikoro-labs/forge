@@ -121,7 +121,11 @@ un entier supérieur à 0, sur une ligne. `dispatch.py tick` lit `dispatch-comma
 pour chaque ticket qu'il revendique ou relance. Il lit aussi `dispatch-relaunch-cap`, qui borne les relances d'un
 ticket : au plafond, le ticket reçoit `needs-your-attention`. Une clé absente rend « sans objet (clé `<nom>`
 absente) », sans valeur par défaut : sans `dispatch-relaunch-cap`, un agent mort n'est pas relancé et son ticket
-reçoit `needs-your-attention`. Une ligne répétée, vide ou illisible fait sortir le tick en code 2.
+reçoit `needs-your-attention`. Une ligne répétée, vide ou illisible fait sortir le tick en code 2. Chaque passage de
+`dispatch-command` reçoit `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=7200000` (2 h d'attente inactive du travail de fond
+après le dernier tour de `claude -p`) et laisse à sa fin une ligne `end` dans la trace du répartiteur (ticket, essai,
+code de sortie, secondes) ; le coût en USD et le genre du résultat ne s'y ajoutent que si la commande porte
+`--output-format json`.
 
 - `dispatch-command` : `<gabarit de la commande de lancement, avec {feature}, {ticket} et {name}>`
 - `dispatch-relaunch-cap` : `<nombre de relances par ticket, un entier>`

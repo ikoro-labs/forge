@@ -633,6 +633,32 @@ il est laissé, et le tick prend le suivant.
 `agent-token-command`, l'agent reçoit l'environnement de l'App, bâti avant la revendication : une identité qui ne se
 bâtit pas ne revendique rien (code 2). Le pid de l'agent est écrit sur le verrou (`agent_lock.attach`).
 
+**L'attente du travail de fond.** Chaque passage de `dispatch-command`, revendication ou relance, reçoit
+`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=7200000` (2 h), par-dessus la valeur que le tick aurait héritée. La
+documentation de Claude Code (page des variables d'environnement, lue le 2026-11-29) la décrit comme le plafond
+d'attente inactive du travail de fond (sous-agents, workflows) après le dernier tour de `claude -p` : 600000 (10 min)
+par défaut, le compte repart à chaque tour pris sur un résultat de fond, une commande de fond lancée par la
+conversation principale tient le passage ouvert au-delà, et Claude Code la lit depuis la version 2.1.182. Ce n'est pas
+la durée maximale d'un passage. Le décideur d'une question ne la reçoit pas : son délai est celui de `run-limits`.
+
+**La fin d'un passage.** Seul le parent d'un processus lit son code de sortie. Le tick lance donc, détaché,
+`dispatch.py run <projet> <n> <essai> <commande en JSON>`, un processus intermédiaire qui lance la commande, rend son
+pid au tick, l'attend, puis ajoute à la trace une ligne `end` : `ticket`, `attempt`, `code` (le code de sortie,
+négatif quand un signal l'a terminée) et `seconds`. Le pid écrit sur le verrou reste celui de la commande : le verrou
+se lit vivant pendant le passage et mort après, défaire une revendication arrête la commande, et une commande qui ne
+peut pas être lancée la défait comme avant. Le processus intermédiaire ne relève la fin de la commande (`wait`)
+qu'une fois ce pid sur le verrou, ou après 5 s : le tick lit ainsi l'heure de départ d'une commande finie aussitôt.
+
+La sortie de la commande va dans un fichier temporaire, effacé à sa fermeture, et non dans un tube : un processus que
+la commande laisse derrière elle ne retarde pas la ligne. Quand cette sortie est le résultat JSON de `claude -p`
+(`--output-format json`, ou avec `--verbose` la liste des messages), la ligne ajoute `cost_usd` (`total_cost_usd`,
+une estimation du client et non la facture) et `result` (`subtype`, gardé s'il vaut `success`, `error_max_turns`,
+`error_during_execution`, `error_max_budget_usd` ou `error_max_structured_output_retries`). Toute autre sortie, le
+texte et `stream-json` compris, laisse la ligne sans ces deux champs : le coût n'est donc tracé que si
+`dispatch-command` porte `--output-format json`. La ligne ne porte ni commande, ni jeton, ni texte de la sortie. Un
+processus intermédiaire tué avant la fin n'écrit pas de ligne `end` ; le verrou, qui nomme la commande, n'en dépend
+pas.
+
 **Défaire.** Une prise qui échoue défait les précédentes en ordre inverse (étiquette, assigné, arbre de travail, verrou), arrête l'agent
 déjà parti et le tick en code 1 ; un assigné que GitHub ignore en silence compte pour un échec. Le défaire ne retire que
 ce que le tick a posé : celui d'une relance laisse le verrou, que le tick suivant lit mort et compte. S'il échoue par
@@ -649,10 +675,14 @@ nouvelles revendications.
 **Le plafond.** Au nombre de relances de `dispatch-relaunch-cap`, le ticket perd `agent-claimed` et l'assigné et gagne
 `needs-your-attention` et un commentaire, même sans place libre. Sans la clé, la sortie dit « sans objet (clé
 `dispatch-relaunch-cap` absente) » et le ticket gagne seulement `needs-your-attention`. La trace (`claim`, `relaunch`,
-`cap`) porte le ticket et l'essai (1 à la revendication, `n + 1` à la relance `n`), sans jeton ni texte de commentaire.
+`cap`, `end`) porte le ticket et l'essai (1 à la revendication, `n + 1` à la relance `n`), sans jeton ni texte de
+commentaire.
 
 **Essayé, pas essayé.** Essayé sous Linux : un `gh` simulé qui garde les tickets, un lancement simulé, puis le tick
-comme processus avec un faux `gh` et un faux agent. Pas essayé : un vrai agent, un vrai `gh` (les appels `-X POST` et
+comme processus avec un faux `gh` et un faux agent, et le lancement réel du processus intermédiaire sur de faux agents
+écrits en Python (sortie texte ou JSON, fin immédiate, enfant laissé en route, revendication défaite). Pas essayé : un
+vrai agent, donc ni l'effet de la variable d'attente ni la forme que `claude` imprime (lue dans sa documentation et,
+pour la liste avec `--verbose`, dans le binaire 2.1.332), un vrai `gh` (les appels `-X POST` et
 `-X DELETE` avec `-f`, l'assignation d'un compte `[bot]`) et Windows. Si le tick est tué entre le lancement et `attach`,
 le suivant lance un second agent : la fenêtre n'est pas fermée.
 
