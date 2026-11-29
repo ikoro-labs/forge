@@ -154,6 +154,15 @@ class Runner(ClaimCase):
         self.assertTrue(gh.sent[0].startswith("Décision (staff-engineer, P1) par défaut"), (gh.sent, out))
         self.assertIn("ready-for-agent", gh.labels(12))
 
+    def test_b_a_runner_finding_several_unanswered_questions_decides_none(self) -> None:
+        """F-0003 A58 (letter b): the tick posts the reminder; a runner started before it leaves the ticket alone."""
+        gh, execute = self.world(), Decider()
+        gh.thread[12] = [comment(), comment(G5.replace("which wording", "which colour"), when="2026-11-20T11:00:00Z")]
+        with project(qworld()) as where:
+            code, out = self.run_it(where, gh, execute)
+            self.assertTrue(self.lock_gone(where))
+        self.assertEqual((code, execute.calls, gh.sent), (0, [], []), out)
+
     def test_f_a_human_who_answers_while_the_decider_runs_is_not_overwritten(self) -> None:
         """F-0003 (letter f): answered, flagged, or closed meanwhile: neither a decision nor a reminder, the lock is freed."""
         states = {"answered": ticket(12, labels=("ready-for-agent",)), "flagged": ticket(12, labels=("needs-info", ATTENTION)), "closed": {**ticket(12, labels=("needs-info",)), "state": "closed"}}
@@ -379,6 +388,18 @@ class Ticking(ClaimCase):
         with project(qworld()) as where:
             _, _, _, gh = self.tick(where, self.gh_of(*others))
         self.assertEqual([call for call in gh.calls if re.search(r"issues/\d+/(?:events|comments)", " ".join(call))], [])
+
+    def test_b_several_unanswered_questions_of_the_agent_get_one_reminder_and_no_decider(self) -> None:
+        """F-0003 A58 (letter b): `route` would make the ticket ready with the others unanswered: fail closed, once."""
+        found = self.question()
+        found[2].append(comment(G5.replace("which wording", "which colour"), when="2026-11-20T11:00:00Z"))
+        with project(qworld()) as where:
+            gh = self.gh_of(found)
+            code, out, err, _ = self.tick(where, gh)
+            self.tick(where, gh)
+        self.assertEqual((code, self.launch.calls, sorted(gh.labels(12))), (0, [], ["needs-info", ATTENTION]), err)
+        self.assertEqual(len(gh.sent), 1, "once: the flag keeps the ticket out of the next tick")
+        self.assertTrue(gh.sent[0].startswith("Rappel (question-default-delay)") and "plusieurs questions" in gh.sent[0], gh.sent)
 
     def test_b_the_oldest_wait_goes_first_and_one_decider_starts_per_tick(self) -> None:
         """F-0003 (letter f): two questions are due; the one that waited longest is decided, the other waits for the next tick."""

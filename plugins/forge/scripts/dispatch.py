@@ -249,8 +249,11 @@ class G5(NamedTuple):
     decider: str
 
 
-def g5_of(comments: list[dict], login: str) -> G5 | None:
-    """The latest G5 comment `login` wrote after the last default decision or reminder, None when there is none.
+def g5_of(comments: list[dict], login: str) -> list[G5]:
+    """The G5 comments `login` wrote after the last default decision or reminder, the oldest first.
+
+    One is a question to decide; several are questions `route` could not tell apart (a feature posts one comment per
+    question), and the caller decides none of them.
 
     Only `login` counts, with or without the `[bot]` suffix and whatever the case: the repository is public, and a
     question another account wrote is not an agent's. A `Décideur :` line absent or of another value is `staff-engineer`.
@@ -258,7 +261,7 @@ def g5_of(comments: list[dict], login: str) -> G5 | None:
     wanted = login.lower().removesuffix("[bot]")
     marks = [when for found in comments if question_delay.MARK.match(str(found.get("body") or "")) and (when := question_delay.instant(found.get("created_at")))]
     since = max(marks, default=None)
-    best: tuple[datetime, G5] | None = None
+    found_g5: list[tuple[datetime, G5]] = []
     for found in comments:
         user = found.get("user")
         author = str(user.get("login", "") if isinstance(user, dict) else "").lower().removesuffix("[bot]")
@@ -267,9 +270,8 @@ def g5_of(comments: list[dict], login: str) -> G5 | None:
         if author != wanted or when is None or (since is not None and when <= since) or not (lines[0] and lines[1]):
             continue
         decider = lines[2].group(1) if lines[2] and lines[2].group(1) in DECIDERS else DECIDERS[0]
-        if best is None or when >= best[0]:
-            best = (when, G5(lines[0].group(1), lines[1].group(1), decider))
-    return best[1] if best else None
+        found_g5.append((when, G5(lines[0].group(1), lines[1].group(1), decider)))
+    return [g5 for _, g5 in sorted(found_g5, key=lambda pair: pair[0])]
 
 
 def prompt_of(number: int, asked: G5, delay_text: str) -> str:
@@ -343,13 +345,13 @@ def decide(root: Path, number: int, decider: str, run: Runner, execute: Executor
     except (RuntimeError, ValueError) as error:
         print(f"QUESTION: gh en échec : {error}", file=sys.stderr)
         return GH_FAILED, False
-    if asked is None or not waiting:
-        print(f"QUESTION: #{number} laissé : aucune question d'un agent à décider, ou le ticket n'attend plus")
+    if len(asked) != 1 or not waiting:
+        print(f"QUESTION: #{number} laissé : pas une seule question d'un agent à décider, ou le ticket n'attend plus")
         return DONE, False
     argv = [
         sys.executable, str(BOUNDED), "--memory-mb", str(memory), "--timeout", str(timeout), "--",
         "claude", "-p", "--agent", f"forge:{decider}", "-n", f"forge-dispatch-q-{number}", "--output-format", "json",
-        prompt_of(number, asked, delay_text),
+        prompt_of(number, asked[0], delay_text),
     ]  # fmt: skip
     try:
         try:
@@ -604,7 +606,11 @@ class Dispatcher:
         for _, question in sorted(found, key=lambda pair: (pair[0], pair[1].number)):
             comments = question_delay.gh_list(self.run_gh, self.project, f"{ISSUES}/{question.number}/comments?per_page=100")
             asked = g5_of(comments, self.login())
-            if asked is not None and self.start_question(question.number, asked.decider):
+            if len(asked) > 1:
+                print(f"QUESTION: #{question.number} : plusieurs questions sans réponse, rappel posé")
+                item = question_delay.read_item(self.run_gh, self.project, question.number)
+                question_delay.apply(question_delay.reminder(item, "plusieurs questions d'agents attendent une réponse", delay_text), self.run_gh, self.project)
+            elif asked and self.start_question(question.number, asked[0].decider):
                 return
 
     def start_question(self, number: int, decider: str) -> bool:
