@@ -23,7 +23,7 @@ from typing import Any
 from unittest import mock
 
 import support  # noqa: F401  (puts the plugin's hooks and scripts on the import path)
-from agent_lock import claim, lock_path, read
+from agent_lock import claim, lock_path, locks_dir, read
 from dispatch import answer
 from handoff_header import process_alive
 from test_dispatch_claim import IDENTITY, ClaimCase
@@ -501,6 +501,25 @@ class Ticking(ClaimCase):
             code, out, err, gh = self.tick(where, self.gh_of(self.question()))
             self.assertTrue(lock_path(Path(os.path.realpath(where)), "q-abc").exists())
         self.assertEqual((code, gh.sent), (0, []), err)
+
+    def test_a46_a_lock_that_cannot_be_taken_stops_the_tick_with_code_1_and_the_line_of_the_lock(self) -> None:
+        """F-0003 A46 as for an agent: a file stands where the folder of the locks goes; nothing is launched, and it is no `gh` fault."""
+        with project(qworld()) as where:
+            folder = locks_dir(Path(os.path.realpath(where)))
+            folder.parent.mkdir(parents=True, exist_ok=True)
+            folder.write_text("a file", encoding="utf-8")
+            code, out, err, _ = self.tick(where, self.gh_of(self.question()))
+            trace = self.trace()
+        self.assertEqual((code, self.launch.calls, "reason" in trace[-1]), (1, [], False), err)
+        self.assertIn("verrou de la question #12 impossible", err)
+
+    def test_d_a_lock_that_cannot_be_freed_is_named_and_the_tick_exits_1_without_a_traceback(self) -> None:
+        """F-0003 (letter d): `release` fails by `OSError` while a dead decider is settled: the reminder is out, the code is 1."""
+        with project(qworld()) as where, mock.patch("agent_lock.release", side_effect=PermissionError("read-only")):
+            self.put_lock(where, "q-12")
+            code, out, err, gh = self.tick(where, self.gh_of(self.question()))
+        self.assertEqual((code, self.launch.calls, len(gh.sent)), (1, [], 1), err)
+        self.assertIn("verrou de question illisible", err)
 
     def test_a46_a_runner_that_cannot_be_started_or_attached_is_undone_and_the_tick_exits_1(self) -> None:
         """F-0003 A46 as for an agent: the launch fails, or the lock is gone when the pid is attached: no lock, the pid stopped."""
