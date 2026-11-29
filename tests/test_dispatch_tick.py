@@ -11,6 +11,8 @@ import io
 import json
 import os
 import re
+import subprocess
+import sys
 import unittest
 from collections.abc import Mapping
 from contextlib import redirect_stderr, redirect_stdout
@@ -20,6 +22,7 @@ from unittest import mock
 import support  # noqa: F401  (puts the plugin's hooks and scripts on the import path)
 from dispatch import main as dispatch_main
 from factory_slo import main as factory_slo_main
+from handoff_header import process_start
 from test_usine_guard_file import USINE, entry, git, project
 from usine import GUARD_PATH
 
@@ -278,6 +281,84 @@ class ReadyTickets(TickCase):
         self.assertEqual(code, 2, out)
         self.assertIn("sla", err)
         self.assertEqual(gh.calls, [])
+
+
+class Places(TickCase):
+    def lock(self, where: Path, name: str, pid: int, text: str | None = None) -> None:
+        """A ticket lock of the project as the design's data model writes it, in the folder the dispatcher reads."""
+        flat = re.sub(r"[\\/:]", "-", os.path.realpath(where))
+        folder = Path.home() / ".claude" / "hooks" / "state" / "dispatch" / "locks" / flat
+        folder.mkdir(parents=True, exist_ok=True)
+        fields = {"ticket": name, "pid": pid, "start": process_start(pid), "name": f"forge-dispatch-{name}"}
+        (folder / f"{name}.json").write_text(json.dumps(fields) if text is None else text, encoding="utf-8")
+
+    def dead_pid(self) -> int:
+        process = subprocess.Popen([sys.executable, "-c", "pass"])
+        process.wait()
+        return process.pid
+
+    def three_ready(self) -> list[dict]:
+        return [ticket(30), ticket(10), ticket(20)]
+
+    def test_a41_the_places_are_the_slots_less_the_locks_held_by_a_live_pid(self) -> None:
+        """F-0003 A41 (C07): `agent-slots` at 3, two live locks: one place is free, and only one ticket is selected."""
+        with project(world(slots="3")) as where:
+            self.lock(where, "7", os.getpid())
+            self.lock(where, "8", os.getpid())
+            code, out, err, _ = self.tick(where, Gh(self.three_ready()))
+            trace = self.trace()
+        self.assertEqual(code, 0, err)
+        self.assertIn("places libres : 1,", out)
+        self.assertEqual(selected(out), [10])
+        self.assertEqual((trace[0]["ready"], trace[0]["free"], trace[0]["launched"]), (3, 1, 0))
+
+    def test_a41_a_lock_of_a_dead_pid_leaves_its_place_free(self) -> None:
+        """F-0003 A41 (C07): the dead agent is not counted."""
+        with project(world(slots="2")) as where:
+            self.lock(where, "7", os.getpid())
+            self.lock(where, "8", self.dead_pid())
+            _, out, _, _ = self.tick(where, Gh(self.three_ready()))
+        self.assertIn("places libres : 1,", out)
+        self.assertEqual(selected(out), [10])
+
+    def test_a41_no_free_place_selects_nothing_and_the_trace_says_so(self) -> None:
+        """F-0003 A41: every place held, three tickets ready: nothing is selected, the line still tells ready and free."""
+        with project(world(slots="1")) as where:
+            self.lock(where, "7", os.getpid())
+            code, out, _, _ = self.tick(where, Gh(self.three_ready()))
+            trace = self.trace()
+        self.assertEqual(code, 0)
+        self.assertIn("SELECTION: aucune", out)
+        self.assertEqual([(line["ready"], line["free"], line["launched"]) for line in trace], [(3, 0, 0)])
+
+    def test_a41_an_unreadable_lock_holds_a_place(self) -> None:
+        """F-0003 A41 (C07): a lock that cannot be read counts as held, so one launch fewer."""
+        with project(world(slots="2")) as where:
+            self.lock(where, "7", os.getpid(), text="{broken")
+            _, out, _, _ = self.tick(where, Gh(self.three_ready()))
+        self.assertIn("places libres : 1,", out)
+
+    def test_a41_no_ready_ticket_selects_nothing_and_the_trace_says_so(self) -> None:
+        """F-0003 A41: free places and nothing ready: one trace line, ready 0, free 2, launched 0, no reason."""
+        with project(world(slots="2")) as where:
+            code, out, _, _ = self.tick(where, Gh([ticket(1, assignees=("someone",))]))
+            trace = self.trace()
+        self.assertEqual(code, 0)
+        self.assertIn("SELECTION: aucune", out)
+        self.assertEqual(len(trace), 1)
+        self.assertEqual({key: trace[0].get(key) for key in ("event", "ready", "free", "launched", "reason")},
+                         {"event": "tick", "ready": 0, "free": 2, "launched": 0, "reason": None})  # fmt: skip
+
+    def test_a41_the_tick_launches_nothing_claims_nothing_and_writes_no_lock(self) -> None:
+        """F-0003 A40 (selection only): the output claims no launch, the one `gh` call is a read, no lock appears."""
+        with project(world(slots="2")) as where:
+            _, out, _, gh = self.tick(where, Gh(self.three_ready()))
+            folder = Path.home() / ".claude" / "hooks" / "state" / "dispatch" / "locks"
+            self.assertFalse(folder.exists(), "a claim would have written a lock")
+        self.assertEqual(gh.calls, [LIST_CALL])
+        self.assertIn("agents lancés : 0", out)
+        self.assertIn("ne revendique ni ne lance aucun agent", out)
+        self.assertNotRegex(out, r"(?i)\blancé(?!s : 0)")
 
 
 class AutonomyClosed(TickCase):

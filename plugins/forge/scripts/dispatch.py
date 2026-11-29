@@ -30,9 +30,11 @@ from typing import NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
 
+import agent_lock  # noqa: E402  the places the local locks hold
 import dispatch_trace  # noqa: E402  the trace line of an event
 import factory_slo  # noqa: E402  its `gh` runner
 import guard_pause  # noqa: E402  the path of the pause switch
+import handoff_header  # noqa: E402  the main checkout the locks are keyed by
 import question_delay  # noqa: E402  its reader of a delay, and of the list of issues
 import sla  # noqa: E402  the order of the queue
 import usine  # noqa: E402  the reader of the keys
@@ -180,7 +182,9 @@ def tick(project: Path, run: Runner) -> int:
         return GH_FAILED
     candidates = sorted((found for found in map(ready, items) if found is not None), key=lambda found: found.number)
     ordered = sla.order(candidates, rules or {}, speed)
-    free = keys.slots or 0  # a tick that reached here has read `agent-slots`
+    slots = keys.slots or 0  # a tick that reached here has read `agent-slots`
+    held = agent_lock.occupied(Path(handoff_header.main_checkout_path(project)))
+    free = max(slots - held, 0)
     chosen = ordered[:free]
     print(f"TICK: tickets prêts : {len(ordered)}, places libres : {free}, agents lancés : 0")
     if chosen:
