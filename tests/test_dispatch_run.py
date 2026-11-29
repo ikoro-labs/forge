@@ -17,7 +17,9 @@ from pathlib import Path
 from unittest import mock
 
 import support  # noqa: F401  (puts the plugin's hooks and scripts on the import path)
+from agent_lock import read, status
 from dispatch import Run, spawn, terminate, watch
+from handoff_header import process_alive
 from test_dispatch_claim import IDENTITY, ClaimCase, claimed
 from test_dispatch_tick import Gh, Launch, ticket, world
 from test_usine_guard_file import project
@@ -172,6 +174,93 @@ class Printed(RunCase):
             with self.subTest(cost=cost):
                 self.assertEqual(self.line(json.dumps(result(cost=cost)).encode()), {"result": "success"})
         self.assertEqual(self.line(json.dumps(result(cost=0)).encode()), {"cost_usd": 0, "result": "success"})
+
+
+class SlowToLock(Real):
+    """The real launcher, then a second before the tick gets the pid: a command that ends at once has ended by then."""
+
+    def __call__(self, argv: list[str], cwd: Path, env: Mapping[str, str], run: Run | None = None) -> int:
+        pid = super().__call__(argv, cwd, env, run)
+        time.sleep(1)
+        return pid
+
+
+class TheLock(RunCase):
+    def state(self, where: Path) -> str:
+        return status(Path(os.path.realpath(where)), "12")
+
+    def stopped_at_the_end(self, pid_file: Path) -> None:
+        """Whatever the test finds, the process whose pid the file holds does not outlive it."""
+
+        def stop() -> None:
+            if pid_file.exists():
+                terminate(int(pid_file.read_text(encoding="utf-8")))
+
+        self.addCleanup(stop)
+
+    def test_455_a4_the_lock_names_the_command_alive_while_it_runs_and_dead_after(self) -> None:
+        """F-0003, #455 A4: the pid locked is the command's own, as before the process in between, which the lock never names."""
+        own, release = self.folder / "pid", self.folder / "release"
+        self.stopped_at_the_end(own)
+        command = self.agent(
+            "import os, pathlib, time\n"
+            f"pathlib.Path({str(own)!r}).write_text(str(os.getpid()))\n"
+            "limit = time.monotonic() + 60\n"
+            f"while not os.path.exists({str(release)!r}) and time.monotonic() < limit:\n"
+            "    time.sleep(0.05)\n"
+        )
+        with project(world(command=command)) as where:
+            code, out, err, _ = self.tick(where, Gh([ticket(12)]))
+            self.assertEqual(code, 0, out + err)
+            self.assertTrue(until(lambda: own.exists() and own.read_text(encoding="utf-8") != ""))
+            lock = read(self.lock_file(where, 12))
+            assert lock is not None
+            if os.name != "nt":  # a virtual environment of Windows starts Python through a launcher, with its own pid
+                self.assertEqual(lock.pid, int(own.read_text(encoding="utf-8")))
+            time.sleep(6)  # past the longest the process in between waits for the lock: it now waits for the command
+            self.assertEqual((self.state(where), [line["event"] for line in self.trace()]), ("alive", ["claim", "tick"]))
+            release.touch()
+            self.assertEqual([line["code"] for line in self.ends()], [0])
+            self.assertTrue(until(lambda: self.state(where) == "dead"), self.state(where))
+
+    def test_455_a4_a_command_that_ends_before_it_is_locked_keeps_its_claim_and_reads_dead(self) -> None:
+        """F-0003, #455 A4: the command is reaped once the lock names it, so the tick still reads the start it locks."""
+        self.launch = SlowToLock()
+        with project(world(command=self.agent("raise SystemExit(7)\n"))) as where:
+            code, out, err, gh = self.tick(where, Gh([ticket(12)]))
+            self.assertEqual((code, gh.assignees(12)), (0, ["bot"]), out + err)
+            self.assertEqual([line["code"] for line in self.ends()], [7])
+            self.assertTrue(until(lambda: self.state(where) == "dead"), self.state(where))
+
+    def test_455_a4_a_process_the_command_leaves_behind_does_not_keep_the_lock_alive(self) -> None:
+        """F-0003, #455 A4: a child of the command that keeps its output open delays neither the end line nor the dead lock."""
+        left = self.folder / "left"
+        self.stopped_at_the_end(left)
+        command = self.agent(
+            "import pathlib, subprocess, sys\n"
+            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+            f"pathlib.Path({str(left)!r}).write_text(str(child.pid))\n"
+            f"print({json.dumps(result())!r}, flush=True)\n"
+        )
+        with project(world(command=command)) as where:
+            self.tick(where, Gh([ticket(12)]))
+            self.assertEqual([(line["code"], line.get("result")) for line in self.ends()], [(0, "success")])
+            self.assertTrue(until(lambda: self.state(where) == "dead"), self.state(where))
+            self.assertTrue(process_alive(int(left.read_text(encoding="utf-8"))), "the child still runs: the end did not wait for it")
+
+    def test_455_a4_undoing_a_claim_stops_the_run(self) -> None:
+        """F-0003, #455 A4: the pid cannot be written on the lock: the claim is undone and the command itself is stopped."""
+        command = self.agent("import time\ntime.sleep(60)\n")
+        with project(world(command=command)) as where, mock.patch("agent_lock.attach", side_effect=OSError("disk full")):
+            code, out, err, gh = self.tick(where, Gh([ticket(12)]))
+            pid = self.launch.pid
+            self.addCleanup(terminate, pid)
+            self.assertEqual((code, gh.assignees(12), self.state(where)), (1, [], "absent"), out + err)
+            self.assertEqual(self.stop.call_args_list, [mock.call(pid)])
+            [line] = self.ends()
+            self.assertNotEqual(line["code"], 0, "stopped, not ended by itself")
+            self.assertLess(line["seconds"], 30)
+            self.assertTrue(until(lambda: not process_alive(pid)), "the command still runs")
 
 
 class NoText(RunCase):
