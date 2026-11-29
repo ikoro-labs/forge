@@ -152,7 +152,41 @@ verdict, et le passage continue avec le ticket suivant. La somme est écrite sou
 la passation, qu'un relais reprend. Sans la clé, aucun plafond. Le coût par fusion en indicateur
 (`tokens-per-merge`) reste à part (#56). Éprouvé par les tests sur des notifications fictives ; le
 format de la notification d'un vrai agent n'est lu que dans le champ `subagent_tokens`, déjà utilisé par le
-plafond de passage, et le contrôle n'a tourné dans aucun vrai passage.
+plafond de passage, et le contrôle n'a tourné dans aucun vrai passage. Ce champ est lu sous sa forme XML,
+`<subagent_tokens>n</subagent_tokens>`, celle des notifications lues sur un poste le 2026-11-29 et que le script
+refusait avant (ticket #424), comme sous la forme `subagent_tokens: n`.
+
+## Un budget de jetons par PR
+
+La clé protégée `pr-token-budget` de `docs/agents/usine-gardes.md` (un nombre entier de jetons au-dessus de 0,
+sans valeur par défaut) plafonne ce qu'une PR peut coûter (ticket #424, A6). `forge:feature-build` et `forge:qc`
+inscrivent chaque agent lancé pour la PR par son identifiant (`ticket_budget.py pr-ajouter`) et lancent
+`ticket_budget.py pr-controle` avant chaque lancement ou reprise. Le contrôle ne lit pas les notifications : il
+ouvre le journal de chaque agent inscrit (`projects/**/agent-<id>.jsonl` sous le dossier de configuration), retrouvé
+par son identifiant quels que soient sa session et son dossier de travail, et somme l'entrée, l'écriture de cache et
+la sortie, chaque réponse comptée une fois. La lecture de cache ne compte pas, ni la session principale.
+
+| Code | `pr-controle` |
+| --- | --- |
+| 0 | la somme est au plus à la clé, ou la clé est absente (« sans objet », aucun journal lu), ou aucun agent n'est inscrit (dit) |
+| 1 | la somme dépasse la clé (`BUDGET-PR depasse`, avec le détail par rôle) |
+| 2 | appel, clé, registre ou configuration illisible |
+| 3 | un agent inscrit n'a pas de journal lisible sur le poste, et les autres ne dépassent pas : la somme est inconnue |
+
+Sur un dépassement, la PR reste ouverte, aucun nouvel agent ne part pour elle ni aucune nouvelle partie du ticket,
+les agents en vol finissent et un ACCEPT se fusionne ; le ticket et la PR reçoivent `needs-your-attention` avec la
+somme, le budget, le détail par rôle, le dernier verdict, l'étape non lancée et les sorties possibles (finir à la
+main, fermer, changer la clé), le passage va au ticket suivant, et aucun passage ne reprend ce ticket tant que
+l'étiquette est là. Le répartiteur ne lançait déjà rien sur un ticket qui la porte.
+
+Mesure : la PR #449 de ce dépôt, six agents, journaux d'un poste lus le 2026-11-29, a pris 1 358 226 jetons ainsi
+comptés, et 28 081 319 avec la lecture de cache.
+
+Ce que le contrôle ne voit pas : un agent que la session n'a pas inscrit ; ce qu'un agent en vol dépense après le
+contrôle, que rien n'interrompt ; la sortie des réponses notées avant leur fin (une ligne `NOTE` dit combien). Les
+journaux restent sur le poste qui les a écrits : un relais venu d'un autre poste reçoit le code 3. Éprouvé par les
+tests sur des journaux fictifs sous Linux ; la commande a été lancée à la main sur les journaux réels d'un poste, et
+aucun passage ne l'a encore jouée.
 
 ## Les sorties de tests raccourcies
 

@@ -19,9 +19,10 @@ relatifs à la racine du dépôt.
 
 ## Clés protégées : `docs/agents/usine-gardes.md`
 
-Trente clés bornent les pouvoirs de l'agent : `agent-autonomy`, `agent-token-command`, `agent-login`, `protected-path`,
+Trente et une clés bornent les pouvoirs de l'agent : `agent-autonomy`, `agent-token-command`, `agent-login`, `protected-path`,
 `gh-api-allow`, `owner-gesture`, `never-weaken`, `infra-hosts`, `infra-verify`, `pr-cap-raiser`,
-`ticket-pr-cap`, `ticket-pr-cap-since`, `ticket-pr-cap-exempt`, `ticket-pr-cap-small`, `ticket-budget`, `run-limits`,
+`ticket-pr-cap`, `ticket-pr-cap-since`, `ticket-pr-cap-exempt`, `ticket-pr-cap-small`, `ticket-budget`, `pr-token-budget`,
+`run-limits`,
 `e2e-run-limits`, `run-budget`,
 `budget-action`, `slo`, `accepting-human`, `validation-owner`, `validation-reviewer`, `pin-bump`,
 `readonly-agent`, `readonly-command`, `human-collections`, `dispatch-command`, `dispatch-relaunch-cap` et
@@ -598,6 +599,18 @@ sur le ticket et sa PR. Une somme égale au plafond lance encore. Sans la clé, 
 nombre entier fait échouer le contrôle.
 
 - `ticket-budget` : `<300000>`
+
+Le plafond de jetons d'agents par PR, un nombre entier au-dessus de 0 sur une seule ligne. `forge:feature-build`
+et `forge:qc` inscrivent chaque agent lancé pour une PR et, avant chaque lancement,
+`ticket_budget.py pr-controle` somme dans les journaux de ces agents l'entrée, l'écriture de cache et la sortie ;
+la lecture de cache ne compte pas. Quand la somme dépasse ce nombre, plus aucun agent ne part pour la PR ni
+aucune partie de son ticket, la PR reste ouverte, un ACCEPT se fusionne, et le ticket et la PR reçoivent
+`needs-your-attention` ; une somme égale au plafond lance encore. Un agent inscrit dont le journal n'est pas
+lisible sur le poste arrête aussi les lancements. Sans la clé, « sans objet (clé `pr-token-budget` absente) » :
+aucun plafond, aucune valeur par défaut. Une valeur qui n'est pas un nombre entier au-dessus de 0, ou une clé
+répétée, fait échouer le contrôle.
+
+- `pr-token-budget` : `<1000000>`
 
 Le plafond de PR par ticket, un nombre entier au-dessus de 0 sur une seule ligne : `6` tant que les tickets
 ne sont pas dimensionnés à la découpe (ceux publiés avant que `forge:feature-design` en estime la taille),

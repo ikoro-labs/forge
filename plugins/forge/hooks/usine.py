@@ -37,7 +37,7 @@ SENSITIVE_KEYS: frozenset[str] = frozenset(
         "human-collections", "infra-hosts", "infra-verify", "never-weaken", "owner-gesture",
         "pin-bump", "pr-cap-raiser",
         "protected-path", "readonly-agent", "readonly-command", "run-budget", "run-limits",
-        "slo", "ticket-budget", "ticket-pr-cap", "ticket-pr-cap-exempt", "ticket-pr-cap-small",
+        "slo", "ticket-budget", "pr-token-budget", "ticket-pr-cap", "ticket-pr-cap-exempt", "ticket-pr-cap-small",
         "ticket-pr-cap-since",
         "dispatch-command", "dispatch-relaunch-cap", "agent-slots",
         "validation-owner", "validation-reviewer",
