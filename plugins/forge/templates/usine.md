@@ -19,7 +19,7 @@ relatifs à la racine du dépôt.
 
 ## Clés protégées : `docs/agents/usine-gardes.md`
 
-Trente et une clés bornent les pouvoirs de l'agent : `agent-autonomy`, `agent-token-command`, `agent-login`, `protected-path`,
+Trente-deux clés bornent les pouvoirs de l'agent : `agent-autonomy`, `agent-clock`, `agent-token-command`, `agent-login`, `protected-path`,
 `gh-api-allow`, `owner-gesture`, `never-weaken`, `infra-hosts`, `infra-verify`, `pr-cap-raiser`,
 `ticket-pr-cap`, `ticket-pr-cap-since`, `ticket-pr-cap-exempt`, `ticket-pr-cap-small`, `ticket-budget`, `pr-token-budget`,
 `run-limits`,
@@ -1100,6 +1100,18 @@ d'une autre commande (`; echo fini`), une suite en échec sort à 0 et se raccou
 aucune sortie n'est raccourcie. Une par ligne.
 
 - `trimmed-command` : `<uv run pytest>`
+
+L'horloge d'un sous-agent (`guard_agent_clock.py`, au `SubagentStart` et avant chaque outil) : les minutes
+de l'alerte et celles de l'arrêt, une seule ligne, deux nombres entiers, le premier au-dessus de 0 et sous
+le second. Chaque sous-agent a la sienne, relancée à chaque `SubagentStart`, sinon partie à son premier
+appel d'outil ; la session principale n'en a pas. À l'alerte, l'agent reçoit une fois un message dans le
+contexte de son appel ; à partir de l'arrêt, tous ses appels sont refusés, commit et push compris, sauf
+`SubagentHandback` et `SendMessage`, et son worktree reste tel quel. La clé est lue sur `origin/main`. Sans
+elle, « sans objet (clé `agent-clock` absente) » : aucune horloge, aucune valeur par défaut. Une valeur
+d'une autre forme, une ligne répétée, un état illisible dans `CLAUDE_PLUGIN_DATA`, ou un `origin/main`
+illisible dans un projet dont un fichier nomme la clé, refusent les appels du sous-agent.
+
+- `agent-clock` : `<minutes de l'alerte> | <minutes de l'arrêt>`
 
 Le ménage après un agent fini (`agent_cleanup.py`, au `SubagentStop` et au `SessionStart`) retire sans
 clé le worktree propre d'un agent fini (`.claude/worktrees/agent-*` ; fini : verrou d'un détenteur mort,

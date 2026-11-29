@@ -563,10 +563,10 @@ Windows, le chemin du dépôt lu par `git show` n'a pas été essayé.
 
 ## Le fichier des clés protégées : `docs/agents/usine-gardes.md`
 
-Trente et une clés de `usine.md` bornent les pouvoirs de l'agent (ikoro-labs/forge#345 ; `e2e-run-limits`,
+Trente-deux clés de `usine.md` bornent les pouvoirs de l'agent (ikoro-labs/forge#345 ; `e2e-run-limits`,
 `ticket-pr-cap-exempt`, `ticket-pr-cap-small` et `human-collections` s'y sont ajoutées, avec ikoro-labs/forge#359, ikoro-labs/forge#314,
-ikoro-labs/forge#381 et ikoro-labs/forge#400, puis `agent-token-command` et `agent-login` avec ikoro-labs/forge#401, puis `dispatch-command`, `dispatch-relaunch-cap` et `agent-slots` avec ikoro-labs/forge#407, puis `pr-token-budget` avec ikoro-labs/forge#424) : `agent-autonomy`,
-`agent-token-command`, `agent-login`,
+ikoro-labs/forge#381 et ikoro-labs/forge#400, puis `agent-token-command` et `agent-login` avec ikoro-labs/forge#401, puis `dispatch-command`, `dispatch-relaunch-cap` et `agent-slots` avec ikoro-labs/forge#407, puis `pr-token-budget` et `agent-clock` avec ikoro-labs/forge#424) : `agent-autonomy`,
+`agent-clock`, `agent-token-command`, `agent-login`,
 `protected-path`, `gh-api-allow`, `owner-gesture`, `never-weaken`, `infra-hosts`, `infra-verify`,
 `pr-cap-raiser`, `ticket-pr-cap`, `ticket-pr-cap-since`, `ticket-pr-cap-exempt`, `ticket-pr-cap-small`, `ticket-budget`, `pr-token-budget`,
 `run-limits`,
@@ -575,7 +575,7 @@ ikoro-labs/forge#381 et ikoro-labs/forge#400, puis `agent-token-command` et `age
 `readonly-agent`, `readonly-command`, `human-collections`, `dispatch-command`, `dispatch-relaunch-cap` et
 `agent-slots`. Les lire dans l'arbre de travail ne tenait que parce que `usine.md`
 était un `protected-path` : chaque réglage libre (`merge-method`, `release-trigger`, `output-words-*`...)
-attendait donc l'humain avec elles. Le plugin lit désormais ces trente et une clés dans un second fichier,
+attendait donc l'humain avec elles. Le plugin lit désormais ces trente-deux clés dans un second fichier,
 `docs/agents/usine-gardes.md`, tel que `origin/main` le tient (`git ls-tree` puis `git cat-file` sur
 `refs/remotes/origin/main`), et `usine.load` fusionne les deux fichiers. Les autres clés restent dans
 `usine.md`. Le chemin du fichier est une constante de `plugins/forge/hooks/usine.py`, jamais une clé, et
@@ -618,7 +618,7 @@ l'ensemble des clés protégées est `SENSITIVE_KEYS`, au même endroit.
 `tests/test_usine_read_config.py`, `tests/test_usine_readers_guard_file.py`, `tests/test_usine_base.py` et
 `tests/test_never_weaken.py` (dépôts jetables, `HOME` jeté, les scripts joués comme des processus), sous Linux
 seulement. Ce dépôt a déplacé ses clés (partie 3 du plan, une fois la version qui porte ces lecteurs épinglée) :
-les quinze qu'il déclare (`accepting-human`, `agent-autonomy`, `dispatch-command`, `dispatch-relaunch-cap`,
+les seize qu'il déclare (`accepting-human`, `agent-autonomy`, `agent-clock`, `dispatch-command`, `dispatch-relaunch-cap`,
 `agent-slots`, `run-limits`, `run-budget`, `ticket-pr-cap`,
 `ticket-pr-cap-since`, `ticket-pr-cap-exempt`, `ticket-pr-cap-small`, `slo`, `budget-action`, `e2e-run-limits` et `protected-path`) sont
 dans son `docs/agents/usine-gardes.md`, qui est son `protected-path` et sa ligne de `.github/CODEOWNERS`, et
@@ -1144,6 +1144,37 @@ absent ou illisible, un événement illisible ou sa propre panne ne bloquent jam
 Les messages de session (résultats d'outils, notifications, messages d'une autre session) ne sont
 pas l'humain. Essayé par les tests seulement, sous Linux et sous Windows ; pas encore dans une vraie
 session.
+
+## L'horloge d'un sous-agent : la clé `agent-clock`
+
+La clé protégée `agent-clock` de `docs/agents/usine-gardes.md`, `<alerte> | <arrêt>` en minutes (ce dépôt :
+`20 | 45`, ikoro-labs/forge#424, A5), borne la durée d'un sous-agent. Le hook `guard_agent_clock.py` la lit
+telle qu'`origin/main` la tient, au `SubagentStart` et au `PreToolUse` de tout outil sauf `SubagentHandback`
+et `SendMessage`.
+
+| Moment | Ce que fait le hook |
+| --- | --- |
+| `SubagentStart` | l'horloge de cet agent (`agent_id`) part, ou repart quand l'agent est repris, et l'alerte se réarme |
+| premier appel d'outil sans départ connu | l'horloge part |
+| dès `<alerte>` | l'appel suivant passe avec le message d'alerte dans son contexte, une seule fois, au seul agent concerné ; ni étiquette ni commentaire |
+| dès `<arrêt>` | chaque appel est refusé, commit et push compris ; le worktree modifié reste ; l'agent rend son rapport |
+
+- **La session principale** n'a pas d'`agent_id` : pas d'horloge.
+- **Après un arrêt**, un coder rend `RESULT: FAILED` avec `COMMAND: agent-clock` ; `forge:feature-build`
+  lance un coder neuf sur la même partie, depuis la branche poussée, et au second arrêt pose
+  `needs-your-attention`. Un juge arrêté ne rend aucun verdict : `forge:qc` le relance une fois, sans
+  consommer de tour.
+- **L'état** est dans `$CLAUDE_PLUGIN_DATA/agent-clock/`, un fichier par agent, que rien ne purge.
+- **Échec fermé** : une valeur illisible, un état illisible ou impossible à écrire, un événement illisible ou
+  une panne du script refusent l'appel. La panne du script refuse aussi les appels de la session principale :
+  la commande de `hooks.json` finit par `|| exit 2`. Quand git ne sait pas lire `origin/main`, le
+  sous-agent n'est refusé que si un fichier de l'arbre nomme la clé.
+- **Sans la clé**, « sans objet (clé `agent-clock` absente) ». Le script tourne quand même à chaque outil.
+
+Éprouvé par `tests/test_guard_agent_clock.py` (dépôts jetables, horloge du poste remplacée, les commandes de
+`hooks.json` jouées par un shell), sous Linux seulement. Pas encore dans une vraie session de Claude Code :
+ni la remise de l'alerte au sous-agent, ni un `SubagentStart` à la reprise d'un agent par `SendMessage`, ni
+un agent à schéma (`StructuredOutput` n'est pas exempté) n'ont été joués.
 
 ## Le ménage après un agent
 
