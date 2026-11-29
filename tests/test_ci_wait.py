@@ -253,7 +253,7 @@ class TargetedTests(unittest.TestCase):
         """No F-NNNN: ticket #424, A3: le gabarit, la page d'installation et le gabarit de PR disent la même règle."""
         template = flat("templates", "usine.md")
         replay = template[template.index("Les commandes qui rejouent la CI en local"):template.index("La borne de toute suite")]
-        self.assertIn("`forge:coder` n'y lance pas la suite complète", replay)
+        self.assertIn("la CI joue la suite complète et `forge:coder` ne la rejoue pas", replay)
         page = " ".join((support.REPO_ROOT / "docs" / "installation.md").read_text(encoding="utf-8").split())
         self.assertIn("la CI joue la suite complète", page)
         body = " ".join((support.REPO_ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8").split())

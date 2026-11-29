@@ -320,7 +320,7 @@ commande de `ci-replay`, comme avant ; elle n'a pas de valeur par défaut.
 - `ci-replay-light` : `<ruff check .>`
 - `ci-replay-light` : `<mypy>`
 
-Avec la clé `required-contexts`, la CI joue la suite complète et `forge:coder` n'y lance pas la suite complète :
+Avec la clé `required-contexts`, la CI joue la suite complète et `forge:coder` ne la rejoue pas :
 il lance les tests qu'il ajoute ou modifie et ceux des fichiers qu'il touche, puis les commandes de
 `ci-replay-light` (clé absente : « sans objet (clé `ci-replay-light` absente) »). La mesure de `forge:qc-gate`
 et la sonde de rejeu de chaque commit ne changent pas.
