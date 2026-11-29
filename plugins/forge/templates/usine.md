@@ -186,6 +186,17 @@ Sans lui, le découpage se fait à la main, dans l'ordre du §7 du design, et le
 
 - `ticket-skill` : `<nom du skill de découpage en tickets>`
 
+Le seuil de taille d'un ticket, en lignes lisibles (le code, les tests et les documents écrits à la main, sans
+fichier généré ni verrou), un nombre entier sur une seule ligne, lu par `/forge:feature-design` à l'étape du
+découpage : un ticket estimé au-dessus est coupé en parties du même ticket (`Refs #n`), chacune estimée au plus à
+ce seuil, jamais en tickets nouveaux. Sans la clé `ticket-size-max`, « sans objet (clé `ticket-size-max`
+absente) » : la taille est estimée et écrite sur chaque ticket, mais la coupe est sans objet, aucune valeur par
+défaut n'est devinée et le skill n'en porte aucune. Un projet qui n'écrit pas la clé perd donc la coupe à 1 000
+lignes de la 1.25.0 (voir le `CHANGELOG.md`). La clé ne borne aucun pouvoir de l'agent : elle est libre, dans
+`usine.md`.
+
+- `ticket-size-max` : `<1000>`
+
 Les règles git du projet : nommage des branches, format des commits, ligne d'attribution.
 
 - `git-rules` : `<.claude/rules/git.md>`

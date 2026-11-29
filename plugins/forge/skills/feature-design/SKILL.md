@@ -55,8 +55,10 @@ Applique `${CLAUDE_PLUGIN_ROOT}/templates/features/protocole.md`, document `desi
      en PR de la feature est `feature-tickets` fois 3.
    - **La taille.** Pour chaque ticket, estime la taille du diff qu'il demande, en lignes lisibles (le
      code, les tests et les documents écrits à la main, sans fichier généré ni verrou), et écris
-     l'estimation dans le ticket. Un ticket de plus de 1 000 lignes lisibles est coupé en parties, chacune
-     livrant des points entiers du ticket en `Refs #n`, dans les PR que la clé `ticket-pr-cap` admet.
+     l'estimation dans le ticket. La clé `ticket-size-max` donne le seuil, en lignes lisibles : un ticket
+     estimé au-dessus est coupé en parties du même ticket, chacune livrant des points entiers du ticket en
+     `Refs #n`, estimée au plus à ce seuil, dans les PR que la clé `ticket-pr-cap` admet. La coupe ne
+     publie jamais un ticket nouveau : une partie est une PR du ticket, pas un ticket.
      Les tickets pas commencés (sans PR ouverte ni fusionnée) sont redécoupés à cette règle ; ceux en
      cours gardent les règles avec lesquelles ils ont commencé. Sans la clé `ticket-pr-cap`, l'étape est
      « sans objet (clé `ticket-pr-cap` absente) » : aucun plafond n'est deviné pour décider de la coupe.
