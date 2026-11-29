@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from collections.abc import Mapping
 from contextlib import redirect_stderr, redirect_stdout
@@ -425,6 +426,55 @@ class Paused(TickCase):
     def test_a45_a_switch_that_cannot_be_read_pauses(self) -> None:
         """F-0003 A45: the prudent side, as the pause guard has it."""
         self.assert_paused(None, "illisible")
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "plugins" / "forge" / "scripts" / "dispatch.py"
+
+
+@unittest.skipIf(os.name == "nt", "the stand-in `gh` is a POSIX shell script")
+class AsAProcess(TickCase):
+    """The command as the host's timer runs it: a process, a real `gh` lookup on PATH, the exit code it ends with."""
+
+    def run_script(self, where: Path, gh_exit: int | None) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "gh.log"
+            bin_dir = Path(folder) / "bin"
+            bin_dir.mkdir()
+            if gh_exit is not None:
+                fake = bin_dir / "gh"
+                fake.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\nexit {gh_exit}\n', encoding="utf-8")
+                fake.chmod(0o755)
+            env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+            done = subprocess.run(
+                [sys.executable, str(SCRIPT), "tick", str(where)], env=env, capture_output=True, text=True, encoding="utf-8", timeout=60,
+            )  # fmt: skip
+            calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        return done, calls
+
+    def test_s16_a_project_without_the_keys_exits_0_and_never_runs_gh(self) -> None:
+        """F-0003 A43 and section 16 (code 0): the long session is kept, `gh` is not called."""
+        with project({USINE: "# Usine\n"}) as where:
+            done, calls = self.run_script(where, gh_exit=1)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("sans objet (clé `dispatch-command` absente)", done.stdout)
+        self.assertEqual(calls, [])
+
+    def test_s16_a_gh_that_fails_exits_1_after_one_read(self) -> None:
+        """F-0003 A46 (reachable part) and section 16 (code 1)."""
+        with project(world()) as where:
+            done, calls = self.run_script(where, gh_exit=1)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0].startswith("api --paginate"), calls)
+        self.assertNotIn("SELECTION", done.stdout)
+
+    def test_s16_a_key_that_cannot_be_read_exits_2_and_never_runs_gh(self) -> None:
+        """F-0003 section 16 (code 2)."""
+        with project(world(slots="many")) as where:
+            done, calls = self.run_script(where, gh_exit=0)
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertIn("agent-slots", done.stderr)
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":
