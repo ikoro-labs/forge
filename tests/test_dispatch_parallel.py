@@ -96,7 +96,8 @@ class Worktrees(Base):
                 self.assertIn(text, err)
                 self.assertEqual(self.trees(where), [os.path.realpath(where)], "only the main checkout is left")
                 self.assertFalse(self.lock_file(where, 12).exists())
-                self.assertEqual(launch.existed, [True] if name != "label write fails" else [])
+                ran = [] if name == "label write fails" else [("forge-dispatch-12", True)]  # the tree it ran in was there (on the base: the main checkout)
+                self.assertEqual([(call[1].name, there) for call, there in zip(launch.calls, launch.existed)], ran)
 
     def test_a63_a_tree_the_claim_did_not_make_is_reused_and_never_removed_by_its_undo(self) -> None:
         """F-0003 A63 (Q9): an earlier launch's tree holds work; a new claim starts in it and a failed one leaves it."""
@@ -113,10 +114,12 @@ class Worktrees(Base):
     def test_a63_a_tree_registered_but_whose_folder_is_gone_does_not_stop_a_new_one(self) -> None:
         """F-0003 A63 (Q9): an agent's folder deleted by hand leaves git a stale entry; the tick prunes it and makes the tree."""
         with project(world()) as where:
-            shutil.rmtree(self.leave_tree(where))
+            folder = self.leave_tree(where)
+            shutil.rmtree(folder)
             code, out, err, _ = self.tick(where, Gh([ticket(12)]))
             self.assertEqual((code, selected(out)), (0, [12]), err)
             self.assertEqual(len(self.trees(where)), 2)
+            self.assertTrue((folder / ".git").is_file(), "the tick made the tree again")
 
     def test_a63_a_git_that_does_not_finish_is_a_failed_claim_not_a_traceback(self) -> None:
         """F-0003 A63, A46: `git worktree add` over its delay: the claim is undone, code 1, a line that names git."""
@@ -182,11 +185,12 @@ class Worktrees(Base):
 
     def test_a63_a_folder_that_was_there_before_is_never_removed_by_the_undo_of_a_failed_add(self) -> None:
         """F-0003 A63 (Q9): an empty folder in the way keeps standing, emptied of what the failed call wrote; one with a file in it is untouched."""
-        real = subprocess.run
+        real, tried = subprocess.run, []
 
         def killed(argv: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess:
             done = real(argv, *args, **kwargs)  # type: ignore[call-overload]  # a pass-through of the caller's own arguments
             if argv[1:3] == ["worktree", "add"]:
+                tried.append(argv)
                 raise subprocess.TimeoutExpired(argv, 60)
             return done
 
@@ -196,6 +200,7 @@ class Worktrees(Base):
             folder.mkdir(parents=True)
             with mock.patch("dispatch.subprocess.run", side_effect=killed):
                 self.tick(where, Gh([ticket(12)]))
+            self.assertEqual(len(tried), 1, "the add ran and was killed (on the base: no add)")
             self.assertTrue(folder.is_dir())
             self.assertEqual(list(folder.iterdir()), [], "what the failed call wrote in it is gone")
             self.assertEqual(self.trees(where), [str(root)])
@@ -266,11 +271,12 @@ class Sweeping(Base):
             for name in ("agent-abc", "forge-dispatch-x"):  # linked worktrees both, clean at `origin/main`
                 git(where, self.home(where), "worktree", "add", "-q", "--detach", str(base / name), "origin/main")
             (base / "forge-dispatch-9").mkdir()  # no `.git` file: not a linked worktree
-            code, _, err, gh = self.tick(where)
+            self.leave_tree(where, 5)  # the control: the closed tree of a ticket goes, so the sweep ran (on the base it stays)
+            code, _, err, gh = self.tick(where, self.closed(5))
             self.assertEqual(code, 0, err)
-            self.assertEqual(len(list(base.iterdir())), 3)
+            self.assertEqual(len(list(base.iterdir())), 3, "only #5's tree went")
             self.assertEqual(len(self.trees(where)), 3)
-            self.assertEqual([call for call in gh.calls if "issues/" in call[-1] and "?" not in call[-1]], [])
+            self.assertEqual([call[-1].rsplit("/", 1)[-1] for call in gh.calls if "issues/" in call[-1] and "?" not in call[-1]], ["5"])
 
     def test_q9_a_tree_git_cannot_remove_stays_and_a_gh_read_that_fails_exits_1(self) -> None:
         """F-0003 A63, A46: a locked tree is named, not an error; a ticket `gh` cannot read stops the tick with code 1."""
@@ -348,19 +354,21 @@ class Zones(Base):
 
     def test_c07_a_dead_lock_and_an_unreadable_one_hold_no_zone(self) -> None:
         """F-0003 C07: only an agent alive holds a zone; a lock whose zones cannot be read names none."""
-        with project(world(slots="4")) as where:
+        with project(world(slots="6")) as where:
             self.hold(where, 7, "hooks", live=False)
+            self.hold(where, 6, "ui")  # the control: a live lock does hold its zone, so #12 waits (on the base no zone is held)
             self.put_lock(where, 8, text="{broken")
             self.put_lock(where, 9, live=True, text=json.dumps({"ticket": "9", "pid": os.getpid(), "start": "", "zones": "hooks"}))
-            _, out, err, _ = self.tick(where, Gh([zoned(10, "hooks"), zoned(11, "h")]))  # a string is no list of zones, never its letters
+            _, out, err, _ = self.tick(where, Gh([zoned(10, "hooks"), zoned(11, "h"), zoned(12, "ui")]))  # a string is no list of zones, never its letters
             self.assertEqual(selected(out), [10, 11], err)
 
     def test_c07_a_lock_file_that_holds_no_object_is_an_unreadable_lock_and_the_tick_goes_on(self) -> None:
         """F-0003 C07: `[]` on a ticket's lock leaves that ticket alone (an unreadable lock is a tick on it) and holds no zone, no traceback."""
         for text in ("[]", "1", '"x"', "null"):
-            with self.subTest(text=text), project(world(slots="3")) as where:
+            with self.subTest(text=text), project(world(slots="6")) as where:
                 self.put_lock(where, 12, text=text)
-                code, out, err, _ = self.tick(where, Gh([zoned(12, "ui"), zoned(13, "ui")]))
+                self.hold(where, 7, "api")  # the control: a live lock holds its zone, so #14 waits (on the base no zone is held)
+                code, out, err, _ = self.tick(where, Gh([zoned(12, "ui"), zoned(13, "ui"), zoned(14, "api")]))
                 self.assertEqual((code, selected(out)), (0, [13]), err)
                 self.assertIn("#12 laissé", out)
                 self.assertNotIn("Traceback", err)

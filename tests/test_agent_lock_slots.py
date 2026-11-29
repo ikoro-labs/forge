@@ -76,7 +76,7 @@ class OccupiedPlaces(unittest.TestCase):
         self.assertEqual(occupied(self.repo), 1)
 
     def test_c07_a_lock_that_holds_no_object_is_unreadable_not_a_crash(self) -> None:
-        """F-0003 C07: `[]`, `1`, `"x"` and `null` are valid JSON, not a lock: `parse` says None, and nothing that reads one raises."""
+        """F-0003 C07: `[]`, `1`, `"x"` and `null` are valid JSON, not a lock: `parse` says None, and nothing that reads one raises. It passes on the base (`fields["ticket"]` already raised TypeError there); killed by `isinstance(fields, dict)` becoming `False`."""
         for text in ("[]", "1", '"x"', "null"):
             with self.subTest(text=text):
                 self.assertIsNone(parse(text.encode()))
