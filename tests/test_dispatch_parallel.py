@@ -11,7 +11,7 @@ import os
 import shutil
 import subprocess
 import unittest
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from unittest import mock
 
@@ -64,6 +64,7 @@ class Worktrees(Base):
     def test_a63_three_places_and_five_tickets_of_distinct_zones_launch_three_agents_in_three_worktrees(self) -> None:
         """F-0003 A63: each agent starts in its own linked worktree at `origin/main`, and its lock records the path."""
         with project(world(slots="3")) as where:
+            git(where, self.home(where), "commit", "-q", "--allow-empty", "-m", "ahead of origin/main")  # a tree is cut from origin/main, not from HEAD
             code, out, err, _ = self.tick(where, Gh([zoned(number, f"z{number}") for number in range(1, 6)]))
             root, base = Path(os.path.realpath(where)), git(where, self.home(where), "rev-parse", "origin/main").strip()
             folders = [call[1] for call in self.launch.calls]
@@ -147,27 +148,37 @@ class Worktrees(Base):
             self.assertFalse(self.lock_file(where, 12).exists())
 
     def test_a63_a_git_that_dies_after_it_made_the_tree_leaves_neither_folder_nor_registration(self) -> None:
-        """F-0003 A63, A46 (Q9): `git worktree add` killed at its delay after the folder, its `.git` file and a `locked` entry exist: all go, so the next launch makes a clean tree."""
+        """F-0003 A63, A46 (Q9): `git worktree add` killed at its delay leaves a folder, a `.git` file and a `locked` entry (one that git never gave its `gitdir`, in the second case): all go, another agent's tree stays registered and usable, an entry of another name without `gitdir` stays."""
         real = subprocess.run
 
-        def killed(argv: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess:
-            done = real(argv, *args, **kwargs)  # type: ignore[call-overload]  # a pass-through of the caller's own arguments
-            if argv[1:3] == ["worktree", "add"]:
-                real(["git", "worktree", "lock", "--reason", "initializing", argv[-2]], cwd=kwargs["cwd"], check=True, capture_output=True)  # type: ignore[call-overload]
-                raise subprocess.TimeoutExpired(argv, 60)
-            return done
+        def dying(entries: Path, gitdir: bool) -> Callable[..., subprocess.CompletedProcess]:
+            def killed(argv: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess:
+                done = real(argv, *args, **kwargs)  # type: ignore[call-overload]  # a pass-through of the caller's own arguments
+                if argv[1:3] == ["worktree", "add"]:
+                    real(["git", "worktree", "lock", "--reason", "initializing", argv[-2]], cwd=kwargs["cwd"], check=True, capture_output=True)  # type: ignore[call-overload]
+                    if not gitdir:
+                        (entries / "forge-dispatch-12" / "gitdir").unlink()
+                        (entries / "stranger").mkdir()
+                    raise subprocess.TimeoutExpired(argv, 60)
+                return done
 
-        with project(world()) as where:
-            root = Path(os.path.realpath(where))
-            with mock.patch("dispatch.subprocess.run", side_effect=killed):
-                code, out, err, _ = self.tick(where, Gh([ticket(12)]))
-            self.assertEqual(code, 1, out)
-            self.assertFalse((root / ".claude" / "worktrees" / "forge-dispatch-12").exists())
-            self.assertEqual(list((root / ".git" / "worktrees").glob("*")) if (root / ".git" / "worktrees").exists() else [], [])
-            self.assertEqual(self.trees(where), [str(root)])
-            self.launch = Probing(pid=self.agent_pid())
-            code, out, err, _ = self.tick(where, Gh([ticket(12)]))
-            self.assertEqual((code, selected(out)), (0, [12]), err)
+            return killed
+
+        for gitdir in (True, False):
+            with self.subTest(gitdir=gitdir), project(world()) as where:
+                root, other = Path(os.path.realpath(where)), self.leave_tree(where, 5)
+                entries = root / ".git" / "worktrees"
+                with mock.patch("dispatch.subprocess.run", side_effect=dying(entries, gitdir)):
+                    code, out, err, _ = self.tick(where, Gh([ticket(12), ticket(5, labels=())]))
+                self.assertEqual(code, 1, out)
+                self.assertFalse((root / ".claude" / "worktrees" / "forge-dispatch-12").exists())
+                self.assertEqual(sorted(path.name for path in entries.glob("*")), ["forge-dispatch-5"] + ([] if gitdir else ["stranger"]))
+                self.assertEqual(self.trees(where)[:2], [str(root), str(other)])
+                self.assertIn("working tree clean", git(other, self.home(where), "status"), "the other agent's tree is still a working tree")
+                if gitdir:
+                    self.launch = Probing(pid=self.agent_pid())
+                    code, out, err, _ = self.tick(where, Gh([ticket(12), ticket(5, labels=())]))
+                    self.assertEqual((code, selected(out)), (0, [12]), err)
 
     def test_a63_a_folder_that_was_there_before_is_never_removed_by_the_undo_of_a_failed_add(self) -> None:
         """F-0003 A63 (Q9): an empty folder in the way keeps standing, emptied of what the failed call wrote; one with a file in it is untouched."""
@@ -326,9 +337,9 @@ class Zones(Base):
             _, out, _, _ = self.tick(where, Gh([ticket(1), ticket(2)]))
             self.assertEqual(selected(out), [1, 2])
         with project(world(slots="3")) as where:
-            _, out, _, _ = self.tick(where, Gh([zoned(1, "ui", "api"), zoned(2, "ui", "db"), zoned(3, "db"), zoned(4, "")]))
+            _, out, _, _ = self.tick(where, Gh([zoned(1, "ui", "api", "web", "cli", "kit", "db"), zoned(2, "ui", "doc"), zoned(3, "doc"), zoned(4, "")]))
             self.assertEqual(selected(out), [1, 3, 4], "#2 clashes with #1 on `ui`; a bare `zone:` label names no zone")
-            self.assertEqual(self.lock_fields(where, 1)["zones"], ["api", "ui"], "sorted")
+            self.assertEqual(self.lock_fields(where, 1)["zones"], ["api", "cli", "db", "kit", "ui", "web"], "sorted")
             self.assertEqual(self.lock_fields(where, 4)["zones"], [])
         with project(world(slots="3")) as where:
             self.hold(where, 7, "ui", "api")
