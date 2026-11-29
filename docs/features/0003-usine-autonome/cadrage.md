@@ -11,7 +11,7 @@ contexte: forge (plugin) ; touchés : un hook qui garde les données de l'humain
 base: 80ce163
 date: 2026-11-28
 type: framing
-description: "Le cadrage définit l’architecture cible et le périmètre de l’usine autonome, dont les interrupteurs humains, l’identité des agents, la passation et le travail par ticket."
+description: "Le cadrage définit l’architecture cible et le périmètre de l’usine autonome : identité des agents, relais et travail par ticket, avec des gestes réservés à l’humain."
 tags: [autonomie, perimetre, architecture, passation]
 ---
 

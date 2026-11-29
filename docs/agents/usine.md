@@ -136,8 +136,7 @@ La suite de tests de ce dépôt, dont la sortie se raccourcit quand elle passe.
 - `install` : la suite n'a que la bibliothèque standard, et `pytest` (épinglé) arrive par `uv run --with` à chaque lancement ; `uv` choisit le Python.
 - `baselines`, `size-check`, `trace-check`, `trace-replay`, `review-grid` : aucun outil encore.
 - `em-dash-allowances` : aucun fichier n'en tolère.
-- `doc-frontmatter`, `doc-index`, `doc-cap` : ces clés restent sans objet dans ce dépôt ; aucun
-  motif de frontmatter, chemin d'index ni plafond documentaire n'y est configuré.
+- `doc-frontmatter`, `doc-index`, `doc-cap` : le projet n'a pas décidé d'imposer un motif de frontmatter, un index ou un plafond documentaire.
 - Les clés protégées absentes (`gh-api-allow`, `pr-cap-raiser`, `readonly-agent`...) sont en fin de `usine-gardes.md`.
 - `agent-cache-dir`, `rescue-bundle-dir` : ce dépôt n'a pas de dossier de caches d'agents ni de bundles
   de sauvetage à tenir ; le ménage d'`agent_cleanup.py` y retire seulement les worktrees et les

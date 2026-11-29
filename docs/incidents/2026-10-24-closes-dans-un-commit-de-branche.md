@@ -1,6 +1,6 @@
 ---
 type: rex
-description: "Le retour décrit comment un message de commit de branche peut fermer un ticket cité en références et les contrôles qui empêchent ce cas."
+description: "Le retour rapporte qu’un `Closes #n` dans un commit de branche ferme un ticket cité en `Refs`, car `guard_git` ne lisait alors pas les commits de la PR."
 tags: [git, commits, tickets, fermeture]
 ---
 
