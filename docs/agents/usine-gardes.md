@@ -151,6 +151,10 @@ script de la 1.22.0, ou de la tête de `main` passé à `release.py` par `--essa
 - `ticket-budget`, `owner-gesture`, `never-weaken`, `infra-hosts`, `infra-verify`, `validation-owner`,
   `validation-reviewer`, `pin-bump` : ce dépôt ne les déclare pas ; l'étape qui lit chacune est « sans
   objet (clé `<nom>` absente) », jamais `PASS`.
+- `pr-token-budget` : le chiffre est à l'humain, qui fusionne la clé. Le ticket #424 (A6) vise 1 000 000 de
+  jetons par PR, et la PR #449, comptée comme le contrôle compte sur ses six agents (2026-11-29, journaux d'un
+  poste), en a pris 1 358 226. Sans la clé, `ticket_budget.py pr-controle` rend « sans objet (clé
+  `pr-token-budget` absente) » : aucun plafond.
 - `human-collections` : ce dépôt ne publie aucune page dont l'humain écrit une collection ; `guard_human_data`
   ne refuse rien ici (« sans objet (clé `human-collections` absente) »), et le geste de l'humain qui la
   déclare est décrit dans `docs/usine-autonome.md`.
