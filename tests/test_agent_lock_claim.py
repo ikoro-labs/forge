@@ -140,6 +140,8 @@ class Claim(LockCase):
             import os, sys
             sys.path.insert(0, {str(HOOKS)!r})
             import agent_lock
+            print("ready", flush=True)
+            sys.stdin.readline()  # every racer waits for the start, so that they run the claim together
             try:
                 agent_lock.claim(agent_lock.Path({str(self.repo)!r}), "12", os.getpid(), "forge-dispatch-" + sys.argv[1])
                 print("won", flush=True)
@@ -159,7 +161,13 @@ class Claim(LockCase):
             )
             for tag in ("a", "b", "c", "d")
         ]
-        outcomes = [(racer.stdout or io.StringIO()).readline().strip() for racer in racers]
+        outputs = [racer.stdout or io.StringIO() for racer in racers]
+        for output in outputs:
+            self.assertEqual(output.readline().strip(), "ready")
+        for racer in racers:
+            (racer.stdin or io.StringIO()).write("go\n")
+            (racer.stdin or io.StringIO()).flush()
+        outcomes = [output.readline().strip() for output in outputs]
         for racer in racers:
             racer.communicate(timeout=60)
         self.assertEqual(sorted(outcomes), ["held", "held", "held", "won"])
