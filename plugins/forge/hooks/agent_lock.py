@@ -2,26 +2,42 @@
 
 One JSON file per ticket, `~/.claude/hooks/state/dispatch/locks/<project>/<ticket>.json`, the project
 path flattened as the relay's counters flatten it. Fields: `ticket`, `pid`, `start` (the value of
-`handoff_header.process_start` for `pid`), `name`, `worktree`, `zones`, `since`. The dispatcher that
-launches an agent writes the lock (ticket 8 adds `claim`); this module reads it, so that
-`handoff_header.other_sessions` can tell a dispatcher's agent from a session of the human, and a pinned agent
-(`forge:feature-build --ticket`) checks (`own`) and frees (`release`) its own lock, from the command line.
+`handoff_header.process_start` for `pid`), `name`, `worktree`, `zones`, `since`. The dispatcher claims the
+lock of a ticket (`claim`, with the pid of the tick, by `O_CREAT | O_EXCL`) and, once the agent runs, writes the
+agent's pid over it (`attach`); this module reads it, so that `handoff_header.other_sessions` can tell a
+dispatcher's agent from a session of the human, and a pinned agent (`forge:feature-build --ticket`) checks (`own`)
+and frees (`release`) its own lock, from the command line.
 
 A lock is dead when its process is gone, or when the pid now runs another process (its start time
 differs from `start`). A lock that cannot be read names no pid: it is skipped here, which can only
 leave a session listed, the prudent side.
+
+Taking over a dead lock is the one delicate gesture: two ticks that both read the same dead lock must not both
+remove it, or the second would remove the live lock the first has just created. `claim` therefore removes a
+dead lock only while it holds a takeover mutex named by what it read (`<ticket>.json.takeover-<id>-<n>`, itself
+created by `O_EXCL`), and only if the file is still, byte for byte, the dead lock it read. A taker that dies
+holding its mutex leaves it behind; the next taker sees its owner dead and moves on to mutex `n + 1`.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
 
 import handoff_header
 import handoff_trigger
+
+MUTEXES = 8  # the stale takeover mutexes `claim` steps over before it gives up
+
+
+class LockHeld(Exception):
+    """The ticket is locked by a live process, by a lock that cannot be read, or by a tick that is taking one over."""
 
 
 class Lock(NamedTuple):
@@ -43,14 +59,22 @@ def locks_dir(project: Path) -> Path:
     return handoff_trigger.state_dir() / "dispatch" / "locks" / name
 
 
-def read(path: Path) -> Lock | None:
-    """The lock a file holds, None when it cannot be read."""
+def parse(raw: bytes) -> Lock | None:
+    """The lock that `raw` holds, None when it cannot be read."""
     try:
-        fields = json.loads(path.read_text(encoding="utf-8"))
+        fields = json.loads(raw.decode("utf-8"))
         return Lock(
             str(fields["ticket"]), int(fields["pid"]), str(fields.get("start") or ""), str(fields.get("name") or ""),
         )
-    except (OSError, ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def read(path: Path) -> Lock | None:
+    """The lock a file holds, None when it cannot be read."""
+    try:
+        return parse(path.read_bytes())
+    except OSError:
         return None
 
 
@@ -84,6 +108,111 @@ def occupied(project: Path) -> int:
 
 def lock_path(project: Path, ticket: str) -> Path:
     return locks_dir(project) / f"{ticket}.json"
+
+
+def status(project: Path, ticket: str) -> str:
+    """`absent`, `alive`, `dead` or `unreadable`: what the lock file of `ticket` says."""
+    path = lock_path(project, ticket)
+    if not path.exists():
+        return "absent"
+    lock = read(path)
+    if lock is None:
+        return "unreadable"
+    return "alive" if lock.alive else "dead"
+
+
+def _create(path: Path, text: str) -> bool:
+    """Create `path` holding `text` by `O_CREAT | O_EXCL`; False when it exists. A failed write leaves no file."""
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return False
+    try:
+        os.write(descriptor, text.encode("utf-8"))
+    except BaseException:
+        os.close(descriptor)
+        path.unlink(missing_ok=True)
+        raise
+    os.close(descriptor)
+    return True
+
+
+def _peek(path: Path) -> bytes:
+    """The bytes of a lock file, read once: what `claim` judges and what it later compares."""
+    return path.read_bytes()
+
+
+def _free(path: Path, dead: bytes, taker: int) -> bool:
+    """Remove the dead lock `dead`, True when the way is free to create; False when another taker is on it.
+
+    The right to remove is a mutex named by the dead lock's content, so that only one taker holds it: it
+    then checks that the file is still the dead lock it read, and only then removes it. A taker killed while
+    it holds the mutex leaves a stale one (its owner is dead), which the next taker steps over.
+    """
+    key = hashlib.blake2b(dead, digest_size=8).hexdigest()
+    for number in range(MUTEXES):
+        mutex = path.with_name(f"{path.name}.takeover-{key}-{number}")
+        mine = json.dumps({"ticket": "takeover", "pid": taker, "start": handoff_header.process_start(taker)})
+        if not _create(mutex, mine):
+            owner = read(mutex)
+            if owner is None or owner.alive:
+                return False
+            continue
+        try:
+            if _peek(path) != dead:
+                return False
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        finally:
+            mutex.unlink(missing_ok=True)
+        return True
+    return False
+
+
+def claim(project: Path, ticket: str, pid: int, name: str, zones: tuple[str, ...] = (), worktree: str = "") -> Path:
+    """Create the lock of `ticket` for the process `pid` (the tick's own), or raise `LockHeld`.
+
+    A live lock, an unreadable one and a takeover in progress raise; a dead lock (its process gone, or its pid
+    now another process) is taken over by `_free`. The path of the lock is returned.
+    """
+    path = lock_path(project, ticket)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps({
+        "ticket": ticket, "pid": pid, "start": handoff_header.process_start(pid), "name": name,
+        "worktree": worktree, "zones": list(zones), "since": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    })  # fmt: skip
+    for _ in range(3):
+        if _create(path, text):
+            return path
+        try:
+            raw = _peek(path)
+        except FileNotFoundError:
+            continue  # released between the failed creation and the read: create again
+        found = parse(raw)
+        if found is None or found.alive:
+            raise LockHeld(f"le ticket #{ticket} est verrouillé")
+        if not _free(path, raw, pid):
+            raise LockHeld(f"le verrou du ticket #{ticket} est repris par un autre tick")
+    raise LockHeld(f"le ticket #{ticket} change de verrou sans cesse")
+
+
+def attach(project: Path, ticket: str, pid: int, start: str, name: str) -> None:
+    """Write the pid, the start and the name of the launched agent over the lock of `ticket`.
+
+    By a temporary file and `os.replace`, so that a reader never sees half a lock. A lock that is gone or
+    unreadable raises (`OSError` or `ValueError`): the agent's pid is never written where the tick holds none.
+    """
+    path = lock_path(project, ticket)
+    fields = json.loads(path.read_text(encoding="utf-8"))
+    fields.update(pid=pid, start=start, name=name)
+    temporary = path.with_name(f"{path.name}.attach-{os.getpid()}")
+    try:
+        temporary.write_text(json.dumps(fields), encoding="utf-8")
+        os.replace(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def own(project: Path, ticket: str, session: set[int]) -> tuple[bool, str]:
