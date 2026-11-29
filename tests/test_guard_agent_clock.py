@@ -25,6 +25,7 @@ from test_usine_guard_file import (
     USINE,
     entry,
     environment,
+    git,
     lose_the_guard_file,
     project,
 )
@@ -189,6 +190,18 @@ class TheKey(AgentClock):
             self.assertAlert(agent.play(20), ALERT)
             self.assertEqual(agent.play(45).code, 2)
 
+    def test_f0003_a5_a_local_ref_named_origin_main_cannot_lift_the_clock(self) -> None:
+        """F-0003 A5: a branch or a tag `origin/main` on a commit without the key: the remote ref still counts."""
+        for command in ("branch", "tag"):
+            with self.subTest(command=command), clock() as agent:
+                home = agent.where.parent / "home"
+                git(agent.where, home, "rm", "-q", "--cached", GUARD_PATH.as_posix())
+                git(agent.where, home, "commit", "-q", "-m", "a commit without the key")
+                git(agent.where, home, command, "origin/main")
+                agent.play(0)
+                self.assertAlert(agent.play(20), ALERT)
+                self.assertEqual(agent.play(45).code, 2)
+
 
 class FailsClosed(AgentClock):
     def assertRefused(self, played: Played, *phrases: str) -> None:  # noqa: N802 - named like unittest's
@@ -245,6 +258,27 @@ class FailsClosed(AgentClock):
             for raw in ("", "not json", "[1]", "null"):
                 with self.subTest(raw=raw):
                     self.assertRefused(agent.send(0, raw), "could not read the event")
+
+
+class TheStateOfTheClock(unittest.TestCase):
+    def test_f0003_a5_the_installation_page_names_both_files_an_alerted_agent_keeps(self) -> None:
+        """F-0003 A5: a start per agent, a marker beside it from the alert until the clock starts again."""
+        with clock() as agent:
+            assert agent.data is not None  # noqa: S101 - narrows the type, `clock` always gives a folder
+            folder = agent.data / "agent-clock"
+            agent.play(0)
+            self.assertEqual(sorted(file.suffix for file in folder.iterdir()), [""])
+            agent.play(20)
+            self.assertEqual(sorted(file.suffix for file in folder.iterdir()), ["", ".alerted"])
+            agent.play(21, hook_event_name="SubagentStart", tool_name=None)
+            self.assertEqual(sorted(file.suffix for file in folder.iterdir()), [""])
+        page = " ".join((support.REPO_ROOT / "docs" / "installation.md").read_text(encoding="utf-8").split())
+        for phrase in (
+            "par agent, un fichier de départ",
+            "à l'alerte, un second fichier à côté, `<empreinte>.alerted`, retiré quand l'horloge repart",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, page)
 
 
 def skill(name: str, start: str, end: str) -> str:
