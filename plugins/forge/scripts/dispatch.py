@@ -330,7 +330,10 @@ class Dispatcher:
             except (RuntimeError, ValueError):
                 left.append(what)
         if not keep_lock:
-            agent_lock.release(self.root, str(number))
+            try:
+                agent_lock.release(self.root, str(number))
+            except OSError:
+                left.append("le verrou local")
         if left:
             print(f"CLAIM: #{number} défait en partie : {' et '.join(left)} à retirer à la main", file=sys.stderr)
 

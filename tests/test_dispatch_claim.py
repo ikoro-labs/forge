@@ -441,6 +441,17 @@ class Relaunching(ClaimCase):
             self.assertEqual([(line.get("reason"), line["launched"]) for line in trace], [("gh", 0)])
 
 
+class UndoingTheLock(ClaimCase):
+    def test_a46_a_lock_that_cannot_be_released_is_named_and_the_tick_exits_1_without_a_traceback(self) -> None:
+        """F-0003 A46 (the undo itself): `release` failing by `OSError` is a step that failed, like a `gh` write."""
+        with project(world()) as where, mock.patch("agent_lock.release", side_effect=PermissionError("read-only")):
+            code, out, err, gh = self.tick(where, Gh([ticket(12)], fail_on=("labels[]=",)))
+            trace = self.trace()
+        self.assertEqual((code, gh.assignees(12), self.events(trace)), (1, [], [("tick", None, None)]), out)
+        self.assertIn("défait en partie : le verrou local à retirer à la main", err)
+        self.assertEqual(trace[-1].get("reason"), "gh")
+
+
 class Keys(ClaimCase):
     def test_s16_a_relaunch_cap_that_is_not_an_integer_or_is_repeated_exits_2(self) -> None:
         """F-0003 G1, section 16 (code 2): the cap is read as the other keys are; a fault names it."""
