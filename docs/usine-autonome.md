@@ -16,6 +16,8 @@ gabarit `plugins/forge/templates/usine.md` donne la forme de chacune.
 | `ignored-session` | `docs/agents/usine.md` | les noms de session (exact, ou préfixe fini par `*`) des agents d'un répartiteur, que `handoff_header.py sessions` ne compte pas comme sessions au travail |
 | `human-collections` | `docs/agents/usine-gardes.md` | les collections de pages (`<adresse de l'artefact> \| <collection>`) que le garde `guard_human_data` ferme aux écritures d'un agent |
 | `ticket-size-max` | `docs/agents/usine.md` | le seuil de taille d'un ticket, en lignes lisibles, que `forge:feature-design` compare à l'estimation au découpage |
+| `zones` | `docs/agents/usine.md` | les zones du projet, une par ligne, dont `forge:feature-design` et `forge:feature-build` tirent les étiquettes `zone:<zone>` d'un ticket et d'une PR |
+| `zone-command` | `docs/agents/usine.md` | la commande, avec `{path}`, qui range un fichier changé d'une PR dans une zone, que `forge:feature-build` lance par `zone_labels.py pr` |
 
 ## L'identité GitHub des agents
 
@@ -448,3 +450,38 @@ tourne pas et aucune valeur n'est devinée. Un projet qui n'écrit pas la clé p
 1.25.0 (le `CHANGELOG.md` de la version qui apporte la clé le dit). Pour la garder, l'humain du projet écrit
 `- \`ticket-size-max\` : \`1000\`` dans le `usine.md` de son projet. La clé ne borne aucun pouvoir de l'agent :
 elle est libre, une PR ordinaire la change. Ce dépôt ne la déclare pas encore.
+
+## Les zones d'un ticket et d'une PR : les clés `zones` et `zone-command` (ticket 10, partie b)
+
+Deux clés libres de `docs/agents/usine.md` rangent le travail par zone du code. `zones` liste les zones du
+projet, une par ligne ; `zone-command` est une ligne, une commande avec l'emplacement `{path}`, qui imprime la
+zone d'un fichier (une par ligne, rien pour un fichier hors de toute zone). Le script
+`plugins/forge/scripts/zone_labels.py` pose les étiquettes `zone:<zone>`, par `gh`, créées au premier besoin :
+
+- **Le ticket.** Une fois un ticket publié, le découpage de `forge:feature-design` lance
+  `zone_labels.py ticket <n> --zone <zone>` pour chaque zone que le ticket touche, d'après les fichiers que le
+  design lui annonce.
+- **La PR.** Quand un coder rend une PR, `forge:feature-build` lance `zone_labels.py pr <n>` : le script liste les
+  fichiers changés de la PR, lance `zone-command` sur chacun et pose les étiquettes des zones imprimées, ses
+  fichiers réels, même quand elles diffèrent de celles du ticket. Sans `--apply`, il imprime ce qu'il poserait.
+
+Une zone hors de `zones`, donnée au script ou imprimée par la commande, est refusée : la sortie dit
+`REFUSEE: <zone>`, le code est 2 et rien n'est posé, et l'étiquette n'est jamais créée. Aucun script ne retire une
+étiquette `zone:`. Le nom d'un fichier ne change jamais la commande : `zone-command` est découpée une fois, puis
+lancée sans shell, et le chemin entre en un seul argument, qu'il porte des espaces, des guillemets, un `;` ou
+`$()` (un chemin qui commence par un tiret est remis sous la forme `./-nom`, pour n'être jamais une option).
+La commande a 30 secondes par fichier ; une commande qui échoue ou qui n'a pas fini fait sortir le script en 1
+sans rien poser.
+
+Sans `zones` ou sans `zone-command`, aucune étiquette n'est posée, `gh` n'est pas appelé, et la sortie dit
+« sans objet (clé `zones` absente) » ou « sans objet (clé `zone-command` absente) » : aucune valeur par défaut. Une
+ligne répétée de `zone-command` fait échouer le script (code 2), parce qu'une commande ne se choisit pas entre deux.
+
+Aucun script que la CI ou `forge:qc-gate` lance ne lit une étiquette `zone:` (`tests/test_zone_label_unread.py`) :
+une étiquette libre, que tout agent peut poser, n'ouvre ni ne ferme aucune porte. Ce dépôt ne déclare pas les deux
+clés.
+
+Ce qui a été essayé : le script et la commande réelle (`python -c ...`, écrite dans la clé) tournent sous Linux,
+avec un `gh` simulé ; aucune étiquette n'a été posée sur un vrai dépôt, et le répartiteur qui lirait `zones` n'existe
+pas encore. Windows n'est pas lancé par la CI : le découpage de la ligne de la clé suit les règles d'un shell
+POSIX, un chemin Windows à barres obliques inverses n'y est pas éprouvé.
