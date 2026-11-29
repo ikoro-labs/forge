@@ -217,8 +217,8 @@ Un délai court (`10 min`) échoit entre deux coders, que la seule lecture du d�
 pas ; traite chaque ligne `ECHUE:` comme à l'étape 0.9, puis lance. Sans la clé, « sans objet » : rien
 à faire, dis-le une fois dans le compte rendu.
 
-**La durée de la part**, avant la prise du ticket (en mode `--ticket`, où il est déjà pris, avant le
-lancement) et avant chaque `forge:coder` qui livre une partie, jamais pour une remise à jour ni une
+**La durée de la part**, avant la prise du ticket (un agent épinglé, dont le ticket est déjà pris : avant
+le lancement) et avant chaque `forge:coder` qui livre une partie, jamais pour une remise à jour ni une
 correction. Écris le corps du ticket dans un fichier, puis :
 
 ```
