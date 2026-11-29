@@ -23,12 +23,12 @@ from unittest import mock
 
 import support  # noqa: F401  (puts the plugin's hooks and scripts on the import path)
 from agent_lock import lock_path, read
-from dispatch import spawn
+from dispatch import spawn, terminate
 from handoff_header import process_alive, process_start
 from handoff_relay import detached
 from handoff_trigger import state_dir
 from test_dispatch_tick import SCRIPT, Gh, Launch, TickCase, selected, ticket, world
-from test_usine_guard_file import project
+from test_usine_guard_file import git, project
 
 HUMAN_TOKEN = "ghp_the_human_token"
 IDENTITY = ("forge-agent[bot]", "printf ghs_installation_token")
@@ -108,10 +108,11 @@ class ClaimCase(TickCase):
 
 class Launching(ClaimCase):
     def test_a40_a_ready_ticket_is_claimed_then_launched_and_the_lock_names_the_agent(self) -> None:
-        """F-0003 A40 (launch), A51: assignee, label and lock before the launch; the lock then holds the agent, not the tick."""
+        """F-0003 A40 (launch), A51: claim, then the lock holds the agent; run from a linked worktree, it starts in the main checkout."""
         self.launch = Launch(pid=self.agent_pid())
         with project(world()) as where:
-            code, out, err, gh = self.tick(where, Gh([ticket(12)]))
+            git(where, Path(os.environ["HOME"]), "worktree", "add", "-q", str(where.parent / "linked"), "-b", "feat/y")
+            code, out, err, gh = self.tick(where.parent / "linked", Gh([ticket(12)]))
             lock = read(self.lock_file(where, 12))
             self.assertEqual(code, 0, err)
             self.assertEqual(gh.assignees(12), ["bot"], "no `agent-login`: the account of the token")
@@ -121,6 +122,14 @@ class Launching(ClaimCase):
             self.assertEqual((lock.pid, lock.start, lock.name), (self.launch.pid, process_start(self.launch.pid), "forge-dispatch-12"))
         self.assertEqual(selected(out), [12])
         self.assertIn("agents lancés : 1", out)
+
+    @unittest.skipIf(os.name == "nt", "the child ends by SIGTERM, whose status is read the POSIX way")
+    def test_a46_terminate_ends_a_live_process_and_answers_for_one_already_gone(self) -> None:
+        """F-0003 A46: the agent launched in vain is stopped for real; a pid already gone is no error."""
+        pid = self.agent_pid()
+        terminate(pid)
+        self.assertEqual(self.sleepers[-1].wait(timeout=30), -signal.SIGTERM)
+        terminate(pid)
 
     def test_a40_the_command_fields_are_the_feature_the_ticket_and_the_name(self) -> None:
         """F-0003 A40 (launch), G1: `{feature}` from the `Feature:` line of the ticket, `{ticket}`, `{name}`."""
@@ -329,18 +338,18 @@ class Relaunching(ClaimCase):
                 self.assertFalse([call for call in gh.calls if "user" in call], "no `gh api user` is spent on it")
 
     def test_a54_a_ticket_that_is_not_dead_or_whose_pr_waits_is_left_alone(self) -> None:
-        """F-0003 A52, A54: a live lock, an unreadable one, a PR with `needs-your-attention`, a merged closing PR, the label itself."""
+        """F-0003 A52, A54: a live lock, an unreadable one, a PR that waits, a merged closing PR, the label itself, a PR that is claimed."""
         waits = pull(30, "Refs #12", labels=(ATTENTION,))
         cases: dict[str, tuple[dict[str, Any], list[dict], tuple[str, ...], str]] = {  # lock, pulls, labels, a word of the output
             "alive": ({"live": True}, [], ("agent-claimed",), ""), "unreadable": ({"text": "{broken"}, [], ("agent-claimed",), ""),
             "pr waits": ({}, [waits], ("agent-claimed",), "PR #30"),
             "pr closes it": ({}, [pull(30, "Closes #12", merged=True, state="closed")], ("agent-claimed",), "#30"),
-            "ticket waits": ({}, [], ("agent-claimed", ATTENTION), ""),
+            "ticket waits": ({}, [], ("agent-claimed", ATTENTION), ""), "claimed pull request": ({}, [], ("agent-claimed",), ""),
         }  # fmt: skip
         for name, (lock, prs, labels, word) in cases.items():
             with self.subTest(name), project(world(cap="1")) as where:
                 self.put_lock(where, **lock)
-                gh = Gh([claimed(labels=labels)], comments={12: marked(1)}, prs=prs)  # at the cap: a dead agent would be released
+                gh = Gh([claimed(labels=labels) | ({"pull_request": {}} if "pull" in name else {})], comments={12: marked(1)}, prs=prs)  # at the cap: a dead agent would be released
                 _, out, _, _ = self.tick(where, gh)
                 self.assertEqual((len(self.launch.calls), gh.writes()), (0, []))
                 self.assertIn(word, out)
@@ -421,13 +430,15 @@ class Relaunching(ClaimCase):
             _, out, _, _ = self.tick(where, gh)
         self.assertEqual((selected(out), gh.assignees(20), 13 in gh.comments), ([12], [], False), "no marker for the ticket that waits")
 
-    def test_a46_a_gh_that_fails_on_the_claimed_list_launches_nothing(self) -> None:
-        """F-0003 A46, section 16 (code 1): the claimed list is a read of the tick; without it nothing is claimed."""
-        with project(world(cap="3")) as where:
-            code, _, _, gh = self.tick(where, Gh([ticket(20)], fail_on=("labels=agent-claimed",)))
-            trace = self.trace()
-        self.assertEqual((code, self.launch.calls, gh.writes()), (1, [], []))
-        self.assertEqual([(line.get("reason"), line["launched"]) for line in trace], [("gh", 0)])
+    def test_a46_a_gh_read_that_fails_outside_a_claim_launches_nothing(self) -> None:
+        """F-0003 A46, section 16 (code 1): the claimed list, the pulls and the comments of a dead ticket are reads of the tick."""
+        for fail in ("labels=agent-claimed", "pulls", "issues/12/comments"):
+            with self.subTest(fail), project(world(cap="3")) as where:
+                self.put_lock(where)
+                code, _, _, gh = self.tick(where, Gh([claimed(), ticket(20)], fail_on=(fail,)))
+                trace = self.trace()
+            self.assertEqual((code, self.launch.calls, gh.writes()), (1, [], []))
+            self.assertEqual([(line.get("reason"), line["launched"]) for line in trace], [("gh", 0)])
 
 
 class Keys(ClaimCase):
