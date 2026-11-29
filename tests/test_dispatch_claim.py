@@ -277,6 +277,228 @@ class Undoing(ClaimCase):
         self.assertEqual([(line["event"], line.get("launched"), line.get("reason")) for line in trace], [("claim", None, None), ("tick", 1, "gh")])
 
 
+def claimed(number: int = 12, labels: tuple[str, ...] = ("agent-claimed",), assignees: tuple[str, ...] = ("bot",)) -> dict:
+    """A ticket as a first tick left it: claimed, assigned to the agent's account, no longer `ready-for-agent`."""
+    return ticket(number, labels=labels, assignees=assignees)
+
+
+def marked(count: int) -> list[str]:
+    return [f"<!-- forge-dispatch relaunch {n} -->\nforge-dispatch: relaunch {n}" for n in range(1, count + 1)]
+
+
+def pull(number: int, body: str, labels: tuple[str, ...] = (), state: str = "open", merged: bool = False) -> dict:
+    return {
+        "number": number, "state": state, "body": body, "labels": [{"name": name} for name in labels],
+        "merged_at": "2026-11-28T10:00:00Z" if merged else None,
+    }  # fmt: skip
+
+
+class Relaunching(ClaimCase):
+    def dead_lock(self, where: Path, number: int = 12, text: str | None = None) -> None:
+        path = self.lock_file(where, number)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fields = {"ticket": str(number), "pid": self.dead_pid(), "start": "1", "name": f"forge-dispatch-{number}"}
+        path.write_text(json.dumps(fields) if text is None else text, encoding="utf-8")
+
+    def test_a52_an_agent_with_a_dead_lock_is_relaunched_after_a_marker_comment(self) -> None:
+        """F-0003 A52, G6: the comment with the number of the relaunch comes before the launch; claim and assignee stay."""
+        gh = Gh([claimed()])
+        seen: list[list[str]] = []
+
+        class Watching(Launch):
+            def __call__(self, argv: list[str], cwd: Path, env: dict[str, str]) -> int:  # type: ignore[override]
+                seen.append(list(gh.comments.get(12, [])))
+                return super().__call__(argv, cwd, env)
+
+        self.launch = Watching(pid=self.agent_pid())
+        with project(world(cap="3")) as where:
+            self.dead_lock(where)
+            code, out, err, _ = self.tick(where, gh)
+            lock = read(self.lock_file(where, 12))
+            events = self.events()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(seen[0]), 1, "the comment is there when the agent starts")
+        self.assertIn("<!-- forge-dispatch relaunch 1 -->", seen[0][0])
+        self.assertEqual(self.launch.calls[0][0], ["run-agent", "12"])
+        assert lock is not None
+        self.assertEqual(lock.pid, self.launch.pid)
+        self.assertEqual(events, [("relaunch", 12, 2), ("tick", None, None)])
+        self.assertEqual([call[4] for call in gh.writes()], ["repos/{owner}/{repo}/issues/12/comments"], "no assignee, no label")
+        self.assertEqual((gh.assignees(12), gh.labels(12)), (["bot"], ["agent-claimed"]))
+        self.assertIn("relance 1", out)
+
+    def test_a52_the_relaunch_count_is_the_number_of_marker_comments(self) -> None:
+        """F-0003 A52, C08: one marker already, so this is relaunch 2 and the trace says attempt 3; other comments do not count."""
+        gh = Gh([claimed()], comments={12: [*marked(1), "a human comment about <!-- something -->"]})
+        with project(world(cap="3")) as where:
+            self.dead_lock(where)
+            self.tick(where, gh)
+            events = self.events()
+        self.assertIn("<!-- forge-dispatch relaunch 2 -->", gh.comments[12][-1])
+        self.assertEqual(events[0], ("relaunch", 12, 3))
+
+    def test_a52_a_ticket_with_no_lock_and_the_agents_assignee_is_relaunched(self) -> None:
+        """F-0003 A52: the lock is absent and the assignee is the account the tick runs under."""
+        with project(world(cap="3")) as where:
+            self.tick(where, Gh([claimed()]))
+        self.assertEqual(len(self.launch.calls), 1)
+
+    def test_a52_a_ticket_with_no_lock_and_another_assignee_is_the_humans_and_left_alone(self) -> None:
+        """F-0003 A52: `agent-claimed` set by a session of the human: no lock, someone else assigned; nothing is launched."""
+        gh = Gh([claimed(assignees=("kevin",))])
+        with project(world(cap="3")) as where:
+            self.tick(where, gh)
+        self.assertEqual((self.launch.calls, gh.writes()), ([], []))
+
+    def test_a54_a_lock_that_is_alive_or_unreadable_is_not_relaunched(self) -> None:
+        """F-0003 A54: a live pid holds the ticket; so does a lock that cannot be read (the prudent side)."""
+        for text in (None, "{broken"):
+            with self.subTest(lock=text or "alive"), project(world(cap="3")) as where:
+                path = self.lock_file(where, 12)
+                path.parent.mkdir(parents=True)
+                live = {"ticket": "12", "pid": os.getpid(), "start": process_start(os.getpid()), "name": "x"}
+                path.write_text(json.dumps(live) if text is None else text, encoding="utf-8")
+                gh = Gh([claimed()])
+                self.tick(where, gh)
+                self.assertEqual((self.launch.calls, gh.writes()), ([], []))
+
+    def test_a52_a_pr_that_waits_for_a_human_is_not_relaunched(self) -> None:
+        """F-0003 A52 (comment 7247084107): the open PR of the ticket carries `needs-your-attention`; no relaunch, no write."""
+        gh = Gh([claimed()], prs=[pull(30, "Refs #12", labels=("needs-your-attention",))])
+        with project(world(cap="3")) as where:
+            self.dead_lock(where)
+            _, out, _, _ = self.tick(where, gh)
+        self.assertEqual((self.launch.calls, gh.writes()), ([], []))
+        self.assertIn("PR #30", out)
+
+    def test_a52_the_other_prs_do_not_stop_a_relaunch(self) -> None:
+        """F-0003 A52: a PR without the label, a PR that waits but cites another ticket, a merged `Refs` and a closed one."""
+        prs = [
+            pull(30, "Refs #12"), pull(31, "Closes #13", labels=("needs-your-attention",)),
+            pull(32, "Refs #12", merged=True, state="closed"), pull(33, "Closes #12", state="closed"),
+        ]  # fmt: skip
+        with project(world(cap="3")) as where:
+            self.dead_lock(where)
+            self.tick(where, Gh([claimed()], prs=prs))
+        self.assertEqual(len(self.launch.calls), 1)
+
+    def test_a52_a_ticket_whose_closing_pr_is_merged_is_not_relaunched(self) -> None:
+        """F-0003 A52: open, claimed, but a merged PR closes it: the work is done, nothing is launched."""
+        gh = Gh([claimed()], prs=[pull(30, "Closes #12", merged=True, state="closed")])
+        with project(world(cap="3")) as where:
+            self.dead_lock(where)
+            self.tick(where, gh)
+        self.assertEqual((self.launch.calls, gh.writes()), ([], []))
+
+    def test_a53_at_the_cap_the_ticket_is_released_and_waits_for_a_human(self) -> None:
+        """F-0003 A53, C08: two relaunches counted, the cap is 2; label and assignee go, `needs-your-attention` comes."""
+        gh = Gh([claimed()], comments={12: marked(2)})
+        with project(world(cap="2")) as where:
+            self.dead_lock(where)
+            code, out, err, _ = self.tick(where, gh)
+            events = self.events()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.launch.calls, [])
+        self.assertEqual((gh.assignees(12), sorted(gh.labels(12))), ([], ["needs-your-attention"]))
+        self.assertEqual(len(gh.comments[12]), 3)
+        self.assertIn("2 relaunches", gh.comments[12][-1])
+        self.assertNotRegex(gh.comments[12][-1], r"forge-dispatch relaunch \d")
+        self.assertEqual(events, [("cap", 12, 3), ("tick", None, None)])
+        self.assertIn("plafond 2", out)
+
+    def test_a53_a_cap_of_zero_never_relaunches(self) -> None:
+        """F-0003 A53: `dispatch-relaunch-cap` at 0 is a value, not an absence: the first death is at the cap."""
+        gh = Gh([claimed()])
+        with project(world(cap="0")) as where:
+            self.dead_lock(where)
+            self.tick(where, gh)
+        self.assertEqual(self.launch.calls, [])
+        self.assertIn("needs-your-attention", gh.labels(12))
+
+    def test_a53_a_ticket_at_the_cap_is_settled_even_when_no_place_is_free(self) -> None:
+        """F-0003 A53: the cap launches nothing, so it does not wait for a place."""
+        gh = Gh([claimed()], comments={12: marked(1)})
+        with project(world(cap="1", slots="1")) as where:
+            self.dead_lock(where)
+            fields = {"ticket": "8", "pid": os.getpid(), "start": process_start(os.getpid()), "name": "x"}
+            self.lock_file(where, 8).write_text(json.dumps(fields), encoding="utf-8")  # the one place is taken
+            self.tick(where, gh)
+        self.assertIn("needs-your-attention", gh.labels(12))
+
+    def test_a56_without_the_cap_key_nothing_is_relaunched_and_the_ticket_asks_for_a_human(self) -> None:
+        """F-0003 A56: an agent dies, the key is absent: `needs-your-attention`, claim and assignee kept, the output says why."""
+        gh = Gh([claimed()])
+        with project(world()) as where:
+            self.dead_lock(where)
+            code, out, err, _ = self.tick(where, gh)
+            events = self.events()
+        self.assertEqual(code, 0, err)
+        self.assertIn("sans objet (clé `dispatch-relaunch-cap` absente)", out)
+        self.assertEqual(self.launch.calls, [])
+        self.assertEqual((gh.assignees(12), sorted(gh.labels(12))), (["bot"], ["agent-claimed", "needs-your-attention"]))
+        self.assertEqual(events, [("cap", 12, 1), ("tick", None, None)])
+
+    def test_a56_the_next_tick_does_not_write_again_to_a_ticket_that_waits(self) -> None:
+        """F-0003 A56: a ticket that carries `needs-your-attention` is the human's; the tick leaves it."""
+        gh = Gh([claimed()])
+        with project(world()) as where:
+            self.dead_lock(where)
+            self.tick(where, gh)
+            before = len(gh.writes())
+            self.tick(where, gh)
+        self.assertEqual(len(gh.writes()), before)
+
+    def test_a52_a_relaunch_that_fails_to_launch_keeps_what_the_tick_did_not_set(self) -> None:
+        """F-0003 A52, A46: the launch fails; the lock the tick took is released, the assignee and the label stay, the marker stays."""
+        self.launch = Launch(fail=OSError("no such program"))
+        gh = Gh([claimed()])
+        with project(world(cap="3")) as where:
+            self.dead_lock(where)
+            code, _, err, _ = self.tick(where, gh)
+            self.assertFalse(self.lock_file(where, 12).exists())
+        self.assertEqual(code, 1)
+        self.assertEqual((gh.assignees(12), gh.labels(12)), (["bot"], ["agent-claimed"]))
+        self.assertEqual(len(gh.comments[12]), 1, "a failed relaunch still counts toward the cap")
+        self.assertEqual([call for call in gh.writes() if "DELETE" in call], [])
+        self.assertIn("no such program", err)
+
+    def test_a52_the_relaunches_take_the_places_before_the_new_claims(self) -> None:
+        """F-0003 A52, A40: one place, a dead agent and a ready ticket: the dead agent's ticket goes first."""
+        gh = Gh([claimed(), ticket(20)])
+        with project(world(cap="3", slots="1")) as where:
+            self.dead_lock(where)
+            _, out, _, _ = self.tick(where, gh)
+        self.assertEqual(selected(out), [12])
+        self.assertEqual(gh.assignees(20), [])
+
+    def test_a46_a_gh_that_fails_on_the_claimed_list_launches_nothing(self) -> None:
+        """F-0003 A46, section 16 (code 1): the claimed list is a read of the tick; without it nothing is claimed."""
+        with project(world(cap="3")) as where:
+            code, _, _, gh = self.tick(where, Gh([ticket(20)], fail_on=("labels=agent-claimed",)))
+            trace = self.trace()
+        self.assertEqual(code, 1)
+        self.assertEqual((self.launch.calls, gh.writes()), ([], []))
+        self.assertEqual([(line.get("reason"), line["launched"]) for line in trace], [("gh", 0)])
+
+
+class CapKey(TickCase):
+    def test_s16_a_relaunch_cap_that_is_not_an_integer_or_is_repeated_exits_2(self) -> None:
+        """F-0003 G1, section 16 (code 2): the cap is read as the other keys are; a fault names it."""
+        for value in ("many", "-1", "2.5", ""):
+            with self.subTest(value=value), project(world(cap=value)) as where:
+                code, _, err, gh = self.tick(where)
+                self.assertEqual(code, 2)
+                self.assertIn(f"clé `dispatch-relaunch-cap` : `{value}` n'est pas un entier", err)
+                self.assertEqual(gh.calls, [])
+        twice = world(cap="1")
+        twice[next(iter(twice))] += "- `dispatch-relaunch-cap` : `2`\n"
+        with project(twice) as where:
+            code, _, err, _ = self.tick(where)
+        self.assertEqual(code, 2)
+        self.assertIn("clé `dispatch-relaunch-cap` : une seule ligne attendue, 2 lignes", err)
+
+
 @unittest.skipIf(os.name == "nt", "the stand-in `gh` and the stand-in agent are POSIX shell scripts")
 class AsAProcess(ClaimCase):
     """The command as the host's timer runs it: the real `spawn`, a `gh` and an agent found as programs."""

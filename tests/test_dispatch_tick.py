@@ -224,6 +224,7 @@ class KeysUnreadable(TickCase):
 
 
 LIST_CALL = ["gh", "api", "--paginate", "repos/{owner}/{repo}/issues?state=open&labels=ready-for-agent&per_page=100"]
+CLAIMED_CALL = ["gh", "api", "--paginate", "repos/{owner}/{repo}/issues?state=open&labels=agent-claimed&per_page=100"]
 
 
 def ticket(
@@ -264,7 +265,7 @@ class ReadyTickets(TickCase):
         code, out, err, gh = self.run_tick([ticket(12)])
         self.assertEqual(code, 0, err)
         self.assertEqual(selected(out), [12])
-        self.assertEqual(gh.calls[0], LIST_CALL, "the ready list is read first")
+        self.assertEqual(gh.calls[:2], [LIST_CALL, CLAIMED_CALL], "the ready list, then the claimed one")
 
     def test_c06_what_is_not_ready_is_left_out(self) -> None:
         """F-0003 C06: an assignee, `agent-claimed`, an open blocker, a pull request, an unread graph or an unread date."""
