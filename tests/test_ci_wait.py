@@ -18,6 +18,7 @@ from unittest import mock
 
 import support  # noqa: F401  (puts the plugin's scripts on the import path)
 from ci_wait import GH_TIMEOUT_SECONDS, WAIT_SECONDS, main
+from guard_git import checks_green_via_gh
 
 USINE = "- `required-contexts` : `tests (ubuntu-latest)`\n- `required-contexts` : `lint`\n"
 RUN = subprocess.run
@@ -147,6 +148,21 @@ class Waiting(unittest.TestCase):
 
 def flat(*parts: str) -> str:
     return " ".join(support.PLUGIN.joinpath(*parts).read_text(encoding="utf-8").split())
+
+
+class MergeGuardReadsToo(unittest.TestCase):
+    def test_no_text_calls_ci_wait_the_only_reader_and_both_point_to_the_merge_guard(self) -> None:
+        """No F-NNNN: ticket #424, A2: le garde de fusion lance son propre `gh pr checks` ; l'arbre des fichiers et `e2e_trial.py` ne disent pas `ci_wait.py` seul lecteur et renvoient au garde."""
+        green = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch("shutil.which", return_value="gh"), mock.patch("subprocess.run", return_value=green) as run:
+            self.assertTrue(checks_green_via_gh(None)("12", None, None))
+        self.assertEqual(run.call_args.args[0], ["gh", "pr", "checks", "12"])
+        for path in ("docs/contribuer.md", "plugins/forge/scripts/e2e_trial.py"):
+            with self.subTest(path=path):
+                text = (support.REPO_ROOT / path).read_text(encoding="utf-8")
+                (line,) = [line for line in text.splitlines() if "ci_wait" in line and "gh pr checks" in line]
+                self.assertNotRegex(line, r"seul lecteur|one reader")
+                self.assertIn("hooks/guard_git.py", line)
 
 
 class QcWaits(unittest.TestCase):

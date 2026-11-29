@@ -80,7 +80,7 @@ from typing import NamedTuple, NoReturn
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
 
 import bounded_run  # noqa: E402  the bounded launcher of ticket #66, next to this script
-import ci_wait  # noqa: E402  the one reader of `gh pr checks`, next to this script
+import ci_wait  # noqa: E402  reads `gh pr checks` here; hooks/guard_git.py runs its own
 import usine  # noqa: E402  the reader of `usine.md`, found through the `sys.path` set above
 
 REPO_KEY, COMMAND_KEY, BUDGET_KEY, LIMITS_KEY = "e2e-repo", "e2e-command", "e2e-budget-usd", "run-limits"
