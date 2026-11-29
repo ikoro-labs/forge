@@ -197,6 +197,18 @@ class Skill(unittest.TestCase):
         self.assertIn("Code 2 : appel illisible, session inconnue ou verrou de relecture resté illisible après l'attente", text)
         self.assertIn("pose `needs-your-attention` avec la sortie, arrête-toi", text)
 
+    def test_a65_the_qc_skill_frees_the_turn_at_every_stop_and_takes_it_again_when_the_review_resumes(self) -> None:
+        """F-0003 A65: ACCEPT (after the merge or its stop), REJECT, `FAILED` and each `needs-your-attention` stop free the turn; step 1 takes it again."""
+        text = " ".join((support.PLUGIN / "skills" / "qc" / "SKILL.md").read_text(encoding="utf-8").split())
+        for stop in (
+            "sur ACCEPT une fois la fusion faite ou arrêtée", "sur REJECT avant de laisser la correction se faire", "sur `FAILED`",
+            "à chaque arrêt par `needs-your-attention` (code 3 et budget compris)", "Tu le reprends à l'étape 1 quand la relecture reprend",
+            "Tu ne tiens pas le tour (libéré au passage précédent) : prends-le d'abord",
+        ):
+            with self.subTest(stop=stop):
+                self.assertIn(stop, text)
+        self.assertNotIn("et à chaque autre arrêt de ce skill", text, "the open sentence is gone")
+
 
 if __name__ == "__main__":
     unittest.main()

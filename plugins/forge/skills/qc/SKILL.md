@@ -17,10 +17,12 @@ uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/hooks/agent_lock.py" t
 Code 0 : le tour est à toi, passe aux relevés. Code 1 : une autre relecture le tient, et la commande a attendu
 540 s sans que tu aies rien relevé ni lancé, donc cette attente ne fait pas échouer le contrôle d'état : relance-la
 tant que le code est 1. Code 2 : appel illisible, session inconnue ou verrou de relecture resté illisible après l'attente
-(la sortie nomme le fichier, qu'aucune relance ne répare) : pose `needs-your-attention` avec la sortie, arrête-toi. Le tour est un verrou de la session : une session qui meurt le libère d'elle-même, une qui l'oublie
-bloque les autres jusqu'à sa fin. Libère-le (`release-review <projet>`, même commande) dès que le verdict et le
-rapport sont postés et la fusion faite ou arrêtée, et à chaque autre arrêt de ce skill. Une correction suivie d'un
-nouveau tour de la même PR reprend le tour à l'étape 1.
+(la sortie nomme le fichier, qu'aucune relance ne répare) : pose `needs-your-attention` avec la sortie, arrête-toi.
+
+Le tour est un verrou de la session : une session qui meurt le libère d'elle-même, une qui l'oublie bloque les autres
+jusqu'à sa fin. Libère-le (`release-review <projet>`, même commande) à chaque fois que tu cesses de relire : sur ACCEPT
+une fois la fusion faite ou arrêtée, sur REJECT avant de laisser la correction se faire, sur `FAILED`, et à chaque arrêt
+par `needs-your-attention` (code 3 et budget compris). Tu le reprends à l'étape 1 quand la relecture reprend.
 
 Le mesureur et le juge sont deux agents distincts, aux outils différents à dessein :
 `forge:qc-gate` n'a que Bash, `forge:qc-conf` n'a ni Edit ni Write. Le hook `guard_readonly` du
@@ -51,7 +53,8 @@ habituel, et une PR de prose en rend souvent une.
 
 ## Étapes
 
-1. **Identifier la PR et le tour.**
+1. **Identifier la PR et le tour.** Tu ne tiens pas le tour (libéré au passage précédent) : prends-le d'abord, par la
+   commande du début.
    `gh pr view <n> --json number,author,headRefName,headRefOid,baseRefName,labels,body,comments`.
    A PR has three rounds at most, counted by the verdicts posted on it: each one
    posted adds one, so after `ROUND: 1` this is round 2. A `ROUND: 3` already
