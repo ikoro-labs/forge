@@ -3,6 +3,9 @@ feature: F-0005
 seance: 2026-11-28-ikoro-labs-cadrage
 participants: ikoro-labs (humain de la clé `accepting-human`), la session forge (auteur du tour 1), forge:product-owner, forge:staff-engineer
 sujet: trancher les questions du cadrage que les faits du dépôt ne règlent pas
+type: session
+description: "La séance rapporte les faits du dépôt et les décisions qui tranchent les questions non résolues par ces faits pour cadrer F-0005."
+tags: [cadrage, faits, decisions, questions]
 ---
 
 # Séance du 2026-11-28 : cadrage de F-0005

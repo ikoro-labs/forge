@@ -1,3 +1,9 @@
+---
+type: rex
+description: "Le retour rapporte qu’un `Closes #n` dans un commit de branche ferme un ticket cité en `Refs`, car `guard_git` ne lisait alors pas les commits de la PR."
+tags: [git, commits, tickets, fermeture]
+---
+
 # Un `Closes #n` d'un commit de branche ferme un ticket que la PR cite en `Refs`
 
 - Date : 2026-10-24

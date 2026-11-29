@@ -1,3 +1,9 @@
+---
+type: rex
+description: "Le retour explique comment git push avec réglage amont modifiait la configuration partagée des worktrees et comment le garde refuse cette commande."
+tags: [git, worktrees, configuration, garde]
+---
+
 # Un `git push -u` change la configuration git que partagent tous les worktrees
 
 - Date : 2026-10-24

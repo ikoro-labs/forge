@@ -3,6 +3,9 @@ feature: F-0002
 seance: 2026-11-23-ikoro-labs-design
 participants: ikoro-labs (humain, a tapé `/forge:feature-design`), l'agent de la session forge, forge:staff-engineer (agent décideur)
 sujet: préparer le design de F-0002 (modules touchés, coutures, découpage en tickets)
+type: session
+description: "La séance rapporte les réponses techniques qui préparent le design de F-0002 en précisant les modules touchés, les interfaces et le découpage."
+tags: [design, modules, interfaces, decoupage]
 ---
 
 # Séance du 2026-11-23 : design de F-0002

@@ -1,3 +1,9 @@
+---
+type: eval
+description: "Le jeu mesure le juge en rejouant des revues passées et des cas piégés pour calculer le rappel, les faux accords et les rejets erronés."
+tags: [juge, rejeu, rappel, verdicts]
+---
+
 # Le jeu de référence du juge
 
 `plugins/forge/evals/` mesure le juge `forge:qc-conf` : il rejoue onze revues passées de ce dépôt

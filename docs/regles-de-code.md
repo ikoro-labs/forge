@@ -1,3 +1,9 @@
+---
+type: reference
+description: "La page explique les clés de configuration qui font respecter les règles de code, leur format, les contrôles exécutés et les refus présentés au projet."
+tags: [regles-de-code, configuration, controles, refus]
+---
+
 # Les règles de code que l'usine tient pour un projet
 
 Cette page décrit les clés que le projet écrit dans `docs/agents/usine.md` pour que l'usine tienne ses règles

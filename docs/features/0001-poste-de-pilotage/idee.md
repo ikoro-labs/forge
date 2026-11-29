@@ -7,6 +7,9 @@ etat: active
 demande_par: interne, l'humain de la clé accepting-human (2026-11-20) et la session du poste de pilotage
 issue: 263
 date: 2026-11-20
+type: idea
+description: "L’idée propose un poste de pilotage extérieur au dépôt qui lit en lecture seule l’état des usines depuis leurs flux produits par forge."
+tags: [poste-de-pilotage, lecture-seule, flux]
 ---
 
 # F-0001 : forge alimente le poste de pilotage

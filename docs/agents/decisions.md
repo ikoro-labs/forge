@@ -1,3 +1,9 @@
+---
+type: reference
+description: "La matrice répartit les décisions techniques et produit entre agents et réserve à l’humain les changements difficiles à défaire ou hors de leur portée."
+tags: [droits-de-decision, delegation, gouvernance]
+---
+
 # Matrice des droits de décision du dépôt forge
 
 Ce que l'humain (`accepting-human` de `docs/agents/usine-gardes.md`) délègue à `forge:staff-engineer`

@@ -1,3 +1,9 @@
+---
+type: runbook
+description: "Les consignes expliquent qui peut contribuer au plugin, comment l’usine développe et publie ses changements et quelles règles encadrent le contenu livré."
+tags: [contribution, publication, plugin]
+---
+
 # Contribuer et publier
 
 Pour qui modifie le plugin lui-même. Les règles que suivent les agents de ce dépôt sont dans

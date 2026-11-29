@@ -8,6 +8,9 @@ accepte_via: agent-autonomy
 destinataires: ikoro-labs (humain de la clé `accepting-human`, relit au titre du métier ; acceptation par `/forge:feature-accept`, tapée par lui ou lancée par le modèle sous la clé `agent-autonomy`), puis l'agent qui implémente ; forge:qc relit
 base: b543993
 date: 2026-11-28
+type: spec
+description: "La spécification détaille ce qui doit être construit pour l’usine autonome et les critères, contrôles, gabarits et contrats qui en établissent l’achèvement."
+tags: [autonomie, criteres, controles, contrats]
 ---
 
 # F-0003 : spécification

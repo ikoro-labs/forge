@@ -1,3 +1,9 @@
+---
+type: rex
+description: "Le retour retrace l’épuisement de la mémoire par un test rouge et les bornes de mémoire et de durée appliquées aux commandes et rejeux."
+tags: [memoire, tests, bornes, rejeu]
+---
+
 # Un test rouge épuise la mémoire du poste
 
 - Date : 2026-10-24

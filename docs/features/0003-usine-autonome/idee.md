@@ -7,6 +7,9 @@ etat: active
 demande_par: interne, l'humain de la clé accepting-human (échange du 2026-11-24 avec la session forge)
 issue: 340
 date: 2026-11-24
+type: idea
+description: "L’idée vise une usine qui mène les tickets jusqu’à la fusion et la version, avec une intervention humaine limitée aux choix explicitement réservés."
+tags: [autonomie, fusion, publication, intervention-humaine]
 ---
 
 # F-0003 : usine autonome, l'humain n'intervient que là où il l'a choisi

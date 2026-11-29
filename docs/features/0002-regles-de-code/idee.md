@@ -7,6 +7,9 @@ etat: active
 demande_par: interne, l'humain de la clé accepting-human (brainstorm du 2026-11-20)
 issue: 291
 date: 2026-11-22
+type: idea
+description: "L’idée propose de figer au cadrage la pile et les règles de code d’un projet, puis de faire appliquer ces limites par des hooks pendant l’écriture."
+tags: [regles-de-code, pile, hooks]
 ---
 
 # F-0002 : règles de code figées au cadrage et tenues par des hooks

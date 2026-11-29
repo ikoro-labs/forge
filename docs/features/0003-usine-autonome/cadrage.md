@@ -10,6 +10,9 @@ destinataires: ikoro-labs (humain de la clé `accepting-human`) ; acceptation pa
 contexte: forge (plugin) ; touchés : un hook qui garde les données de l'humain, l'identité GitHub des agents, passation et relais (`handoff_header.py`, `handoff_relay.py`), un répartiteur nouveau sous `plugins/forge/scripts/`, `question_delay.py`, `forge:coder`, `forge:qc`, découpage en tickets, gabarit `usine.md`
 base: 80ce163
 date: 2026-11-28
+type: framing
+description: "Le cadrage définit l’architecture cible et le périmètre de l’usine autonome : identité des agents, relais et travail par ticket, avec des gestes réservés à l’humain."
+tags: [autonomie, perimetre, architecture, passation]
 ---
 
 # F-0003 : cadrage

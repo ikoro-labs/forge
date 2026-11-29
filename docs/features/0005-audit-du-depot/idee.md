@@ -7,6 +7,9 @@ etat: active
 demande_par: interne, l'humain de la clé accepting-human (demande du 2026-11-28, relayée par sa session de pilotage)
 issue: 413
 date: 2026-11-28
+type: idea
+description: "L’idée propose qu’un agent audite le dépôt lors de la connexion d’un projet et produise un rapport qui alimente le premier cadrage sans étape retirable."
+tags: [audit, connexion-projet, rapport, lecture-seule]
 ---
 
 # F-0005 : un audit du dépôt à la connexion d'un projet, que l'usine ne peut pas retirer

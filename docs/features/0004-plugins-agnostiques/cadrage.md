@@ -7,6 +7,9 @@ destinataires: ikoro-labs (humain de la clé `accepting-human`) ; acceptation pa
 contexte: forge (plugin) ; touchés : manifeste et marketplace, `skills/`, `agents/`, `hooks/hooks.json` et les hooks, les scripts lancés par les skills, gabarit `usine.md`, `docs/installation.md`, `docs/sessions.md`
 base: c2ecef9
 date: 2026-11-28
+type: framing
+description: "Le cadrage fixe comment séparer forge en un cœur qui ne dépend d'aucun outil d'agent et en adaptateurs minces, Claude Code restant le premier, sans régression."
+tags: [outils-agent, adaptateurs, compatibilite, perimetre]
 ---
 
 # F-0004 : cadrage

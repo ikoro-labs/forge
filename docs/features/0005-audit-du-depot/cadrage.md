@@ -7,6 +7,9 @@ destinataires: ikoro-labs (humain de la clé `accepting-human`) ; acceptation pa
 contexte: forge (plugin) ; touchés : un agent nouveau sous `agents/`, un skill nouveau, un script sous `scripts/`, `guard_readonly` (liste `READERS`), un garde et `hooks/hooks.json`, le skill `feature-frame`, `docs/installation.md`
 base: 3886526
 date: 2026-11-28
+type: framing
+description: "Le cadrage prévoit un audit en lecture seule avant tout premier cadrage de projet et fixe les éléments du dépôt que son rapport doit couvrir."
+tags: [audit, lecture-seule, cadrage, rapport]
 ---
 
 # F-0005 : cadrage

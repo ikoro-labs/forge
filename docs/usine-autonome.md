@@ -1,3 +1,9 @@
+---
+type: state
+description: "L’état de F-0003 détaille les tickets réalisés, les clés et comportements ajoutés, les preuves disponibles, ainsi que les limites et gestes humains restant."
+tags: [autonomie, livraisons, configuration, gestes-humains]
+---
+
 # L'usine autonome (F-0003)
 
 Cette page suit la feature F-0003 (`docs/features/0003-usine-autonome/`) : ce que chaque ticket livre, les
