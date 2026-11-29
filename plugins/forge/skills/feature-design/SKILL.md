@@ -68,6 +68,14 @@ Applique `${CLAUDE_PLUGIN_ROOT}/templates/features/protocole.md`, document `desi
      `ticket-size-max`, la taille reste estimée et écrite, et la coupe est « sans objet (clé
      `ticket-size-max` absente) » : aucun seuil n'est deviné ni écrit ici, et un ticket n'est pas coupé
      pour sa taille.
+   - **Les zones.** La clé `zones` (une zone par ligne) liste les zones du projet. Une fois un ticket
+     publié, pose-lui une étiquette `zone:<zone>` par zone qu'il touche, d'après les fichiers que le
+     design lui annonce, avec `zone_labels.py ticket` (une option `--zone` par zone, `--apply` pour
+     écrire) :
+     `uv run --no-project --quiet python ${CLAUDE_PLUGIN_ROOT}/scripts/zone_labels.py ticket <n> --zone <zone> --apply`.
+     Une zone hors de la liste est refusée (le script sort en 2 et ne pose rien) et n'est jamais créée :
+     une étiquette `zone:<zone>` n'existe que pour une valeur de `zones`. Aucun script ne retire une
+     étiquette de zone.
    - **Le prérefactoring d'abord.** Quand le changement demandé serait difficile dans le code tel
      qu'il est, rends-le facile d'abord (le prérefactoring), puis fais le changement facile. Le
      prérefactoring a son propre ticket, qui bloque ceux qui en dépendent, et ne change aucun

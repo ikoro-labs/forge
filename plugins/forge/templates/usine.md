@@ -197,6 +197,14 @@ lignes de la 1.25.0 (voir le `CHANGELOG.md`). La clé ne borne aucun pouvoir de 
 
 - `ticket-size-max` : `<1000>`
 
+Les zones du projet, une zone par ligne : `/forge:feature-design` pose sur chaque ticket publié une étiquette
+`zone:<zone>` par zone qu'il touche, prise dans cette liste. Une zone hors de la liste est refusée, et
+l'étiquette d'une zone qui n'y est pas n'est jamais créée. La clé ne borne aucun pouvoir de l'agent : elle est
+libre, dans `usine.md`. Sans la clé `zones`, aucune étiquette de zone n'est posée, et la sortie dit
+« sans objet (clé `zones` absente) » : aucune valeur par défaut.
+
+- `zones` : `<zone>`
+
 Les règles git du projet : nommage des branches, format des commits, ligne d'attribution.
 
 - `git-rules` : `<.claude/rules/git.md>`
