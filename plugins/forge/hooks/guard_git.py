@@ -30,6 +30,12 @@ Refused, with the reason on stderr and exit code 2 so Claude Code blocks the cal
   cannot be read, or a `gh` that fails or times out, refuses the merge too. Without the key the
   guard refuses nothing on that account and reads nothing. `/forge:qc` keeps its own rule, which
   stops before the merge: the guard is the net, the rule avoids the refusal.
+  One case lifts it (key `merge-grant`): the head of the PR bears the commit status of a verified
+  click, the newest of its context a `success` posted by `agent-login`, and the `gh pr merge`
+  names no repository, carries neither `--admin` nor `--auto`, and pins that head with
+  `--match-head-commit`. The keys of the grant (`grant_keys`) are read in `usine-gardes.md` on
+  `origin/main` only, and count only with `human-collections`, `agent-token-command` and
+  `agent-login`. Every other refusal of a merge stands. A `gh api` merge is never lifted.
 
 - `gh pr merge`, for every agent whatever its name, whose method is not the one of the project's
   `merge-method` key: another option than the key's (`--merge`, `--squash`, `--rebase`, or `-m`,
@@ -1447,6 +1453,7 @@ def protected_refusal(protected: Iterable[str], changed: PrFiles, target: Target
 GRANT_KEY = "merge-grant"
 HUMAN_KEY = "human-collections"
 GRANT_PLACEHOLDERS = ("{pr}", "{sha}")
+SHA = re.compile(r"[0-9a-f]{40}")
 
 
 class GrantKeys(NamedTuple):
@@ -1508,6 +1515,69 @@ def grant_keys(directory: Path | str) -> GrantKeys | str | None:
     return GrantKeys(parts[0], parts[1], str(login), str(token_command))
 
 
+GRANT_PIN = (
+    "the head of the PR bears the status of a verified click (`merge-grant`): merge that head and no"
+    " other, with `--match-head-commit {}`"
+)
+# What a grant never carries: a merge past the branch's protection, or one made later.
+GRANT_FLAGS_REFUSED = frozenset({"--admin", "--auto"})
+
+
+def statuses_path(head: str) -> str:
+    """The `gh api` path of the statuses of a commit, newest first, with their creator."""
+    return f"repos/{{owner}}/{{repo}}/commits/{head}/statuses?per_page=100"
+
+
+def status_granted(text: str, keys: GrantKeys) -> bool:
+    """Whether the newest status of the context, in the answer of `statuses_path`, is a `success`
+    posted by `agent-login`. False for any other text."""
+    try:
+        document = json.loads(text)
+    except ValueError:
+        return False
+    if not isinstance(document, list):
+        return False
+    for entry in document:
+        if not isinstance(entry, dict):
+            return False
+        if entry.get("context") != keys.context:
+            continue
+        creator = entry.get("creator")
+        login = creator.get("login") if isinstance(creator, dict) else None
+        return entry.get("state") == "success" and login == keys.login
+    return False
+
+
+def granted_head_via_gh(root: Path, cwd: str | None) -> GrantedHead:
+    """The head of the merged PR when it bears the status of a verified click, None otherwise.
+
+    The keys are those of the project at `root`; the PR and its statuses are read where the merge
+    runs. A key absent or unprovable, and any read that fails, answer None: the refusal stands.
+    """
+
+    def granted(target: tuple[str | None, str | None, str | None]) -> str | None:
+        keys = grant_keys(root)
+        if not isinstance(keys, GrantKeys):
+            return None
+        viewed = _gh_pr(cwd, "view", target, "--json", "headRefOid")
+        if viewed is None or viewed.returncode != 0:
+            return None
+        try:
+            head = json.loads(viewed.stdout).get("headRefOid")
+        except (ValueError, AttributeError):
+            return None
+        if not isinstance(head, str) or not SHA.fullmatch(head):
+            return None
+        gh = shutil.which("gh")
+        where = cwd if target[2] is None else native_directory(target[2])
+        answer = _run([gh, "api", statuses_path(head)], where) if gh else None
+        if answer is None or answer.returncode != 0:
+            return None
+        return head if status_granted(answer.stdout, keys) else None
+
+    return granted
+
+
 # The files of the infra guard: `guard_infra.py`, its tests (which also prove this refusal), this
 # file, which holds the refusal, and `hooks.json`, which runs the guard. A PR whose diff touches one
 # is merged by the owner, by hand. Compared with the POSIX path of each file of the diff, so it
@@ -1532,6 +1602,8 @@ Target = tuple[str | None, str | None, str | None]
 PrFiles = Callable[[str | None, str | None, str | None], list[str] | None]
 # The commits of a merged PR, `(oid, full message)` in order, or None when `gh` could not tell.
 CommitMessages = Callable[[str | None, str | None, str | None], list[tuple[str, str]] | None]
+# The head of a PR when it bears the status of a verified click (`merge-grant`), None otherwise.
+GrantedHead = Callable[[tuple[str | None, str | None, str | None]], str | None]
 # Why a merge whose PR the guard cannot tell is the owner's.
 UNREADABLE_MERGE = (
     "the guard cannot tell which PR is merged ({}), so it may change the infra guard: only the"
@@ -1867,6 +1939,8 @@ class PrMerge(NamedTuple):
     words: list[str]  # the words after `merge`
     methods: tuple[str, ...] = ()  # the method each of its options asks for, in order
     cancels: bool = False  # `--disable-auto`: it cancels an auto-merge and merges nothing
+    head: str | None = None  # the last literal `--match-head-commit`, as gh keeps it
+    flags: frozenset[str] = frozenset()  # the options that take no value
 
 
 def pr_merge(words: list[ShellWord]) -> PrMerge | str:
@@ -1882,6 +1956,8 @@ def pr_merge(words: list[ShellWord]) -> PrMerge | str:
     methods: list[str] = []
     cancels = False
     repository = None
+    head: str | None = None
+    flags: set[str] = set()
     index = 0
     while index < len(rest):
         word = rest[index]
@@ -1896,6 +1972,7 @@ def pr_merge(words: list[ShellWord]) -> PrMerge | str:
             if word.value in METHOD_FLAGS:
                 methods.append(METHOD_FLAGS[word.value])
             cancels = cancels or word.value == "--disable-auto"
+            flags.add(word.value)
             index += 1
             continue
         if equals and name.startswith("--") and name in MERGE_VALUED:
@@ -1913,9 +1990,13 @@ def pr_merge(words: list[ShellWord]) -> PrMerge | str:
                 return QUOTE_VARIABLE.format(name)
         if name in ("-R", "--repo"):
             repository = value
+        if name == "--match-head-commit":
+            head = value if valued.literal else None
     if len(numbers) > 1:
         return MERGE_ALONE
-    return PrMerge(numbers[0] if numbers else None, repository, [word.value for word in rest], tuple(methods), cancels)
+    named = numbers[0] if numbers else None
+    after = [word.value for word in rest]
+    return PrMerge(named, repository, after, tuple(methods), cancels, head, frozenset(flags))
 
 
 def _substitutes(raw: str) -> bool:
@@ -2245,6 +2326,7 @@ def refusal(
     autonomy: Callable[[str], str | None] | None = None,
     tag_exists: Callable[[str | None, str], bool | None] | None = None,
     identity: Callable[[str], str | None] | None = None,
+    granted: GrantedHead | None = None,
 ) -> str | None:
     """Why the command is refused, or None when it may run.
 
@@ -2269,6 +2351,9 @@ def refusal(
     `identity` says why a gesture that writes on GitHub is refused for the identity of the agents
     (`agent_identity.write_refusal`), None when it may run; it is asked, with the gesture's name, only
     for a command that writes (`github_write`), and a caller that passes none (None) does not ask.
+    `granted` gives the head of a PR that bears the status of a verified click
+    (`granted_head_via_gh`): it lifts the `protected-path` refusal of a `gh pr merge` pinned to that
+    head, and nothing else. A caller that passes none (None) lifts nothing.
     """
     declared = list(owner_gestures)
     api_allowed = None if gh_api_allow is None else list(gh_api_allow)
@@ -2382,6 +2467,7 @@ def refusal(
         merge_method,
         commit_messages,
         autonomy,
+        granted,
     ) or commands_location_refusal(command)
 
 
@@ -2469,6 +2555,7 @@ def merge_call_refusal(
     merge_method: Sequence[str] | None = None,
     commit_messages: CommitMessages = lambda *_target: [],
     autonomy: Callable[[str], str | None] | None = None,
+    granted: GrantedHead | None = None,
 ) -> str | None:
     """Why a command that merges is refused, or None: run alone, its PR read where it runs."""
     call = merge_call(command, cwd)
@@ -2487,6 +2574,8 @@ def merge_call_refusal(
     repository: str | None
     methods: Iterable[str] = ()
     cancels = False
+    # The `gh pr merge` a verified click may lift: of this repository, neither forced nor deferred.
+    liftable: PrMerge | None = None
     if [word.raw for word in words[:2]] == ["gh", "api"]:
         if not all(word.literal for word in words):
             return MERGE_ALONE
@@ -2508,6 +2597,9 @@ def merge_call_refusal(
             repository = None  # the URL names the repository
         else:
             repository = call.repository
+        here = merge.repository is None and call.repository is None
+        if here and (number is None or number.isdigit()) and not merge.flags & GRANT_FLAGS_REFUSED:
+            liftable = merge
     target: Target = (number, repository, call.directory)
     # A call that only cancels an auto-merge merges nothing: the key does not stop it.
     if autonomy is not None and not (cancels and not methods) and (closed_key := autonomy("merge")):
@@ -2528,7 +2620,11 @@ def merge_call_refusal(
     if infra := infra_guard_refusal(target, pr_files):
         return infra
     if protected := protected_refusal(protected_paths, changed_files, target):
-        return protected
+        clicked = None if granted is None or liftable is None else granted(target)
+        if clicked is None or liftable is None:
+            return protected
+        if liftable.head != clicked:
+            return GRANT_PIN.format(clicked)
     if not checks_green(*target):
         return "merge with checks not green: wait for every check, `gh pr checks`"
     return None
@@ -2937,6 +3033,7 @@ RULES = (
     (f"the `{AUTONOMY_KEY}` key is not `on`", "agent-autonomy"),
     ("git finds the repository by it", "git-location"),
     ("the identity of the agents", "agent-identity"),
+    ("the status of a verified click", "merge-grant-head"),
 )
 GIT_VERBS = frozenset(
     {"add", "am", "apply", "bisect", "blame", "branch", "checkout", "cherry-pick", "clean", "clone"}
@@ -3053,6 +3150,7 @@ def main() -> int:
         autonomy=lambda gesture: autonomy_refusal(str(root), gesture),
         tag_exists=lambda directory, name: local_tag_exists(directory or cwd, name),
         identity=lambda gesture: identity_refusal(config, os.environ, gesture),
+        granted=granted_head_via_gh(root, cwd),
     )
     if reason is None:
         return 0
