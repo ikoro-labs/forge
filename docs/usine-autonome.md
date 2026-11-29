@@ -395,6 +395,19 @@ session `claude -p ... --ticket` réelle. Le contrôle suppose que `CLAUDE_PID` 
 atteignent le pid que le répartiteur écrira dans le verrou ; la forme de ce pid est le choix du ticket 8,
 partie b.
 
+**Poser le verrou (ticket 8, partie b1).** `agent_lock.claim` crée le fichier du ticket par `O_CREAT | O_EXCL`,
+avec le pid du processus qui le pose. Un verrou tenu par un processus vivant, ou illisible, fait lever `LockHeld`.
+Le verrou d'un processus mort est repris sans jamais écarter un verrou vivant qu'un autre tick vient de poser : la
+reprise passe par un verrou de reprise, nommé par ce qui a été lu (`<n>.json.takeover-<empreinte>-<k>`, créé lui
+aussi par `O_EXCL`), et n'enlève le fichier que s'il est encore, octet pour octet, le verrou mort lu. Un tick tué
+pendant une reprise laisse son verrou de reprise ; le suivant voit son propriétaire mort et passe au numéro
+suivant (8 au plus). `agent_lock.attach` écrit ensuite le pid, l'heure de départ et le nom de l'agent lancé sur
+le verrou, par un fichier temporaire et `os.replace`, et ne recrée jamais un verrou absent ; `agent_lock.status`
+dit `absent`, `alive`, `dead` ou `unreadable`. Aucun script n'appelle encore ces trois fonctions : le tick ne
+revendique ni ne lance rien, c'est la partie b2. Essayé : sous Linux, des tests en processus (quatre coureurs
+qui partent ensemble, un seul gagne) et avec un second tick injecté entre la lecture et la reprise. Pas essayé :
+Windows, que la CI ne lance pas.
+
 ## Le relevé de base (ticket 6, story 18)
 
 `factory_slo.py baseline` donne les chiffres qui fondent le point de décision du 2026-12-16, avant le
