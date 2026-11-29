@@ -9,6 +9,91 @@ Ce dépôt a été recréé le 2026-10-23 ; l'ancien est `ikoro-labs/forge-archi
 numéros de PR et de ticket nus (`#38`) renvoient à l'ancien dépôt ; un renvoi au nouveau dépôt
 porte son nom (`ikoro-labs/forge#7`).
 
+## [1.28.0] - 2026-11-30
+
+Des bornes sur les agents, les parts et les PR (ikoro-labs/forge#424), une CI attendue sans modèle, et un répartiteur
+qui laisse deux heures au travail de fond de chaque lancement. Version mineure : des clés, des scripts et un hook
+nouveaux, comme la 1.27.0. **Trois changements valent sans clé nouvelle :** avec `required-contexts`, le coder ne
+rejoue plus la suite complète et `forge:qc` attend la CI avant de relire ; `guard_agent_clock` s'exécute avant chaque
+outil hors `SubagentHandback` et `SendMessage`, et son échec refuse l'appel ; un lancement de `dispatch-command` reçoit la borne d'attente et laisse une ligne
+`end`. Déclencheur de la clé `release-trigger` atteint (9 fusions en attente pour 1 demandée, mesuré le 2026-11-30 sur
+`3538c0c`).
+
+- Hooks :
+  - `guard_agent_clock` (nouveau, au `SubagentStart` et au `PreToolUse`) : avec la clé protégée `agent-clock`
+    (`<alerte> | <arrêt>`, en minutes), un sous-agent reçoit une fois une alerte, puis à la minute d'arrêt tous ses
+    appels sont refusés, commit et push compris, sauf `SubagentHandback` et `SendMessage` ; son arbre de travail reste.
+    La session principale n'a pas d'horloge. Sans la clé, aucune horloge (PR ikoro-labs/forge#452). La clé est lue sur
+    `refs/remotes/origin/main` : en lisant le nom court `origin/main`, une branche ou une étiquette locale de ce nom
+    levait toutes les horloges (PR ikoro-labs/forge#453).
+  - `usine.py` range `agent-clock` et `pr-token-budget` parmi les clés protégées de `docs/agents/usine-gardes.md`
+    (PR ikoro-labs/forge#451, PR ikoro-labs/forge#452).
+- Scripts :
+  - `ci_wait.py <projet> <pr>` lit `gh pr checks` toutes les 15 s, 3600 s au plus, et sort en 0 (vert), 1 (check
+    rouge), 2 (appel faux ou `gh` illisible) ou 3 (délai passé). Sans `required-contexts`, il sort en 0 en disant
+    « sans objet », ce qui n'est pas un vert (PR ikoro-labs/forge#449).
+  - `ticket_budget.py duree` compare la ligne `Durée estimée` d'un ticket ou d'une part à la clé
+    `part-duration-max`. `pr-ajouter` et `pr-controle` inscrivent les agents d'une PR et comparent leurs jetons
+    (entrée, écriture de cache et sortie, sans la lecture de cache) à `pr-token-budget` ; un journal d'agent illisible
+    arrête aussi les lancements (PR ikoro-labs/forge#451).
+  - `dispatch.py tick` signale un ticket revendiqué, qu'il ne reprend pas et resté sans activité au-delà de
+    `project-idle-max` : un commentaire et `needs-your-attention`, sans rien arrêter (PR ikoro-labs/forge#454).
+  - `usage_alert.py` compare l'usage hebdomadaire lu par `claude -p /usage` à `weekly-usage-alert` et, au seuil,
+    commente et étiquette l'issue de suivi, une fois par semaine, sans rien bloquer (PR ikoro-labs/forge#454).
+  - Chaque passage de `dispatch-command` reçoit `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=7200000` et laisse à sa fin une
+    ligne `end` dans la trace (ticket, essai, code de sortie, secondes) ; le coût en USD et le genre du résultat ne
+    s'y ajoutent que si la commande porte `--output-format json` (PR ikoro-labs/forge#456).
+- Agents :
+  - `forge:coder` : avec `required-contexts`, il lance les tests qu'il ajoute ou modifie, ceux des fichiers qu'il
+    touche et `ci-replay-light`, puis rend la main dès sa PR ouverte ; son mode correction prend aussi les noms des
+    checks rouges (PR ikoro-labs/forge#449).
+- Skills :
+  - `forge:qc` attend la CI avant de prendre le tour de relecture : un check rouge ne consomme aucun tour, et le
+    troisième rouge d'un même check pose `needs-your-attention` (PR ikoro-labs/forge#449). Il contrôle le budget de la
+    PR avant chaque agent (PR ikoro-labs/forge#451) et relance une fois un juge arrêté par l'horloge
+    (PR ikoro-labs/forge#452).
+  - `forge:feature-build` coupe, avant de la lancer, une part estimée au-dessus de `part-duration-max`, et passe au
+    ticket suivant sur un dépassement de `pr-token-budget` (PR ikoro-labs/forge#451) ; un coder arrêté par l'horloge
+    repart une fois sur la même part (PR ikoro-labs/forge#452) ; il lance `usage_alert.py` au début du passage et
+    après chaque fusion (PR ikoro-labs/forge#454).
+  - `forge:feature-design` écrit une ligne `Durée estimée` par ticket et par part quand `part-duration-max` est
+    déclarée (PR ikoro-labs/forge#451).
+- Tests : la suite compte 3391 tests sous Linux, 3385 passés et 6 ignorés (mesuré le 2026-11-30 sur cette PR, tête
+  `3538c0c` plus la version et le journal). Windows n'est pas lancé par la CI.
+- Gestes humains :
+  - Pour les bornes, l'humain écrit `agent-clock` et `pr-token-budget` dans `docs/agents/usine-gardes.md` (chemin
+    protégé) ; le projet écrit `part-duration-max`, `project-idle-max` et `weekly-usage-alert` dans `usine.md`.
+  - Ce dépôt déclare déjà `agent-clock` (`20 | 45`) et `part-duration-max` (`20`) : épinglé sur 1.28.0, chaque
+    sous-agent y est arrêté à 45 minutes. Il ne déclare pas les trois autres.
+- Resté dehors :
+  - ikoro-labs/forge#424 n'est pas fini : son point A1 reste, et A7 est partiel (les résultats d'agent non lus ne sont
+    pas contrôlés). ikoro-labs/forge#402, ikoro-labs/forge#410 et ikoro-labs/forge#411 ne sont pas livrés.
+  - Pas essayés : Windows, de vrais checks rouges et l'heure d'attente de `ci_wait.py`, un vrai passage sous les
+    bornes de durée et de jetons, l'horloge dans une vraie session, le minuteur et les écritures `gh` du répartiteur,
+    l'attente de deux heures. La borne d'attente a été éprouvée sous Linux avec un vrai `claude -p` à 5 s et 120 s
+    (ikoro-labs/forge#340).
+  - Limites connues : un lancement coupé rend quand même `success`, que la ligne `end` ne distingue pas d'un bon
+    passage ; un parent tué n'écrit aucune ligne ; une poussée sur une branche sans PR ne compte pas comme activité.
+  - L'essai de bout en bout passe sur `3538c0c`, tête de `main`, le 2026-11-30.
+
+### Objectifs de service
+
+État de chaque objectif au 2026-11-29.
+
+| Objectif | Cible | Fenêtre | Valeur | Budget restant | État |
+|---|---|---|---|---|---|
+| `accept-round-1` | >= 99 % | 30 j | 67.2 % | 0 % sur 1 % | épuisé |
+| `lead-time p90` | <= 1 h | 30 j | 542.2 h | 0 h sur 1 h | épuisé |
+| `release-lag p90` | <= 1 h | 30 j | 28.4 h | 0 h sur 1 h | épuisé |
+| `escaped-defects` | <= 1 % | 30 j | 0 % | 1 % sur 1 % | tenu |
+| `change-failure` | <= 1 % | 30 j | 0 % | 1 % sur 1 % | tenu |
+| `human-touch` | <= 1 % | 30 j | 31.14 % | 0 % sur 1 % | épuisé |
+| `main-green` | >= 100 % | 30 j | 96.86 % | 0 % sur 0 % | épuisé |
+| `judge-recall` | >= 99 % | 30 j | sans objet | aucun résultat du jeu de référence (option `--reference` absente) | sans objet |
+| `false-accept` | <= 0 % | 30 j | sans objet | aucun résultat du jeu de référence (option `--reference` absente) | sans objet |
+
+Aucun `escaped-defect` ouvert depuis le 2026-11-29.
+
 ## [1.27.0] - 2026-11-29
 
 Le répartiteur de F-0003 : `dispatch.py tick` revendique les tickets prêts, lance un agent par ticket en parallèle et
