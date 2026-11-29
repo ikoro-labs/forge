@@ -203,7 +203,7 @@ class Skill(unittest.TestCase):
         for stop in (
             "sur ACCEPT une fois la fusion faite ou arrêtée", "sur REJECT avant de laisser la correction se faire", "sur `FAILED`",
             "à chaque arrêt par `needs-your-attention` (code 3 et budget compris)", "Tu le reprends à l'étape 1 quand la relecture reprend",
-            "Tu ne tiens pas le tour (libéré au passage précédent) : prends-le d'abord",
+            "Si tu ne tiens plus le tour (libéré au passage précédent) : prends-le d'abord",
         ):
             with self.subTest(stop=stop):
                 self.assertIn(stop, text)

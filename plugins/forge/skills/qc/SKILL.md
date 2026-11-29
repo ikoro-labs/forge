@@ -53,7 +53,7 @@ habituel, et une PR de prose en rend souvent une.
 
 ## Étapes
 
-1. **Identifier la PR et le tour.** Tu ne tiens pas le tour (libéré au passage précédent) : prends-le d'abord, par la
+1. **Identifier la PR et le tour.** Si tu ne tiens plus le tour (libéré au passage précédent) : prends-le d'abord, par la
    commande du début.
    `gh pr view <n> --json number,author,headRefName,headRefOid,baseRefName,labels,body,comments`.
    A PR has three rounds at most, counted by the verdicts posted on it: each one
