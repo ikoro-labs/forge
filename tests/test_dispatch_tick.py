@@ -10,6 +10,7 @@ session running the tests.
 import io
 import json
 import os
+import re
 import unittest
 from collections.abc import Mapping
 from contextlib import redirect_stderr, redirect_stdout
@@ -18,6 +19,7 @@ from unittest import mock
 
 import support  # noqa: F401  (puts the plugin's hooks and scripts on the import path)
 from dispatch import main as dispatch_main
+from factory_slo import main as factory_slo_main
 from test_usine_guard_file import USINE, entry, git, project
 from usine import GUARD_PATH
 
@@ -148,6 +150,133 @@ class KeysUnreadable(TickCase):
             code, out, err, gh = self.tick(where)
         self.assertEqual(code, 2, out + err)
         self.assertIn("docs/agents/usine", err)
+        self.assertEqual(gh.calls, [])
+
+
+LIST_CALL = ["gh", "api", "--paginate", "repos/{owner}/{repo}/issues?state=open&labels=ready-for-agent&per_page=100"]
+
+
+def ticket(
+    number: int,
+    labels: tuple[str, ...] = ("ready-for-agent",),
+    assignees: tuple[str, ...] = (),
+    blocked_by: int | None = 0,
+    created: str | None = "2026-11-20T10:00:00Z",
+    pull_request: bool = False,
+) -> dict:
+    """An issue as the REST list returns it: labels, assignees, creation date and the summary of its blockers."""
+    found: dict = {
+        "number": number, "state": "open", "labels": [{"name": name} for name in labels],
+        "assignees": [{"login": login} for login in assignees],
+    }  # fmt: skip
+    if created is not None:
+        found["created_at"] = created
+    if blocked_by is not None:
+        found["issue_dependencies_summary"] = {"blocked_by": blocked_by, "total_blocked_by": blocked_by}
+    if pull_request:
+        found["pull_request"] = {}
+    return found
+
+
+def selected(out: str) -> list[int]:
+    """The tickets of the line `SELECTION:` of an output, in its order."""
+    line = next(line for line in out.splitlines() if line.startswith("SELECTION:"))
+    return [int(number) for number in re.findall(r"#(\d+)", line)]
+
+
+class ReadyTickets(TickCase):
+    def run_tick(self, items: list[dict], on_main: dict[Path, str] | None = None) -> tuple[int, str, str, Gh]:
+        with project(on_main or world()) as where:
+            return self.tick(where, Gh(items))
+
+    def test_c06_a_ready_ticket_is_selected_by_one_read_of_gh(self) -> None:
+        """F-0003 A40 (selection), C06: an open, `ready-for-agent`, unblocked, unassigned, unclaimed ticket."""
+        code, out, err, gh = self.run_tick([ticket(12)])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(selected(out), [12])
+        self.assertEqual(gh.calls, [LIST_CALL], "one read, no write")
+
+    def test_c06_what_is_not_ready_is_left_out(self) -> None:
+        """F-0003 C06: an assignee, `agent-claimed`, an open blocker, a pull request, an unread graph or an unread date."""
+        items = [
+            ticket(1, assignees=("someone",)),
+            ticket(2, labels=("ready-for-agent", "agent-claimed")),
+            ticket(3, blocked_by=1),
+            ticket(4, pull_request=True),
+            ticket(5, blocked_by=None),
+            ticket(6, created=None),
+            ticket(7, labels=("needs-info",)),
+            ticket(8),
+        ]
+        code, out, err, _ = self.run_tick(items)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(selected(out), [8])
+        self.assertIn("tickets prêts : 1,", out)
+
+    def test_a46_a_gh_that_fails_exits_1_selects_nothing_and_says_so_in_the_trace(self) -> None:
+        """F-0003 A46 (the part reachable before a claim), section 16 (code 1): nothing is selected."""
+        with project(world()) as where:
+            code, out, err, gh = self.tick(where, Gh(fail=True))
+            trace = self.trace()
+        self.assertEqual(code, 1, out)
+        self.assertIn("a échoué", err)
+        self.assertNotIn("SELECTION", out)
+        self.assertEqual([(line["event"], line.get("reason"), line["launched"]) for line in trace], [("tick", "gh", 0)])
+        self.assertEqual(len(gh.calls), 1)
+
+    def test_a46_an_answer_gh_gives_that_is_not_json_exits_1(self) -> None:
+        """F-0003 A46: an unreadable answer is a failed `gh`, never an empty list of tickets."""
+        class Garbled(Gh):
+            def __call__(self, argv: list[str], cwd: Path) -> str:
+                self.calls.append(argv)
+                return "<html>502</html>"
+
+        with project(world()) as where:
+            code, out, err, _ = self.tick(where, Garbled())
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("SELECTION", out)
+
+    def test_a40_the_order_is_the_one_of_factory_slo_queue(self) -> None:
+        """F-0003 A40 (selection): severity, then the speed label, then the nearest deadline, then the number."""
+        free = (
+            entry("sla", "sev1 | 4 h | 1 j | 2 j") + entry("sla", "sev3 | 10 j | 20 j | 30 j") + entry("speed-label", "speed")
+        )
+        on_main = world(slots="9") | {USINE: TICK_KEY + free}
+        items = [
+            ticket(5, labels=("ready-for-agent", "speed"), created="2026-11-25T10:00:00Z"),
+            ticket(10, labels=("ready-for-agent", "sev3"), created="2026-11-22T10:00:00Z"),
+            ticket(20, labels=("ready-for-agent", "sev1"), created="2026-11-26T10:00:00Z"),
+            ticket(30, created="2026-11-01T10:00:00Z"),
+            ticket(40, labels=("ready-for-agent", "sev3"), created="2026-11-21T10:00:00Z"),
+            ticket(50, created="2026-11-01T10:00:00Z"),
+        ]
+        with project(on_main) as where:
+            _, out, err, _ = self.tick(where, Gh(items[::-1]))  # the REST list answers newest first
+            by_number = {item["number"]: item for item in items}
+
+            def view(argv: list[str], cwd: Path) -> str:
+                found = by_number[int(argv[3])]
+                return json.dumps({"number": found["number"], "labels": found["labels"], "createdAt": found["created_at"]})
+
+            queue = io.StringIO()
+            with redirect_stdout(queue):
+                factory_slo_main(["queue", str(where), *map(str, sorted(by_number)), "--json"], run=view)
+        expected = [row["ticket"] for row in json.loads(queue.getvalue())["file"]]
+        self.assertEqual(expected, [20, 5, 40, 10, 30, 50], "the fixture orders by class, deadline, then number")
+        self.assertEqual(selected(out), expected)
+
+    def test_a40_the_selection_is_capped_by_the_places(self) -> None:
+        """F-0003 A40 (selection): `agent-slots` at 2 and three ready tickets, the first two in the order."""
+        _, out, _, _ = self.run_tick([ticket(30), ticket(10), ticket(20)])
+        self.assertEqual(selected(out), [10, 20])
+        self.assertIn("tickets prêts : 3,", out)
+
+    def test_s16_a_sla_key_that_cannot_be_read_exits_2_before_asking_gh(self) -> None:
+        """F-0003 section 16 (code 2): the order reads `sla`; a line it cannot read fails the tick."""
+        on_main = world() | {USINE: TICK_KEY + entry("sla", "sev9 | 1 h | 1 h | 1 h")}
+        code, out, err, gh = self.run_tick([ticket(1)], on_main)
+        self.assertEqual(code, 2, out)
+        self.assertIn("sla", err)
         self.assertEqual(gh.calls, [])
 
 

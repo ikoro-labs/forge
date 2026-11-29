@@ -33,7 +33,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
 import dispatch_trace  # noqa: E402  the trace line of an event
 import factory_slo  # noqa: E402  its `gh` runner
 import guard_pause  # noqa: E402  the path of the pause switch
-import question_delay  # noqa: E402  its reader of a delay
+import question_delay  # noqa: E402  its reader of a delay, and of the list of issues
+import sla  # noqa: E402  the order of the queue
 import usine  # noqa: E402  the reader of the keys
 
 Runner = Callable[[list[str], Path], str]
@@ -42,6 +43,9 @@ TICK_KEY = "dispatch-tick"
 COMMAND_KEY = "dispatch-command"
 SLOTS_KEY = "agent-slots"
 AUTONOMY_KEY = "agent-autonomy"
+READY = "ready-for-agent"
+CLAIMED = "agent-claimed"
+ISSUES = "repos/{owner}/{repo}/issues"
 KEYS = (TICK_KEY, COMMAND_KEY, SLOTS_KEY)
 DONE = 0
 GH_FAILED = 1
@@ -96,6 +100,27 @@ def autonomy_closed(config: dict[str, list[str]]) -> str | None:
     return None
 
 
+def ready(item: dict) -> sla.Ticket | None:
+    """The ticket an issue of the list is when it is ready (C06), None when it is not or cannot be read.
+
+    Ready: open, `ready-for-agent`, no assignee, no `agent-claimed`, no open blocker in the graph (the
+    `blocked_by` of its dependencies summary), and not a pull request. A ticket whose summary or creation
+    date is missing is not read, so never ready: a launch never rests on a graph that was not seen.
+    """
+    number = item.get("number")
+    labels = set(question_delay.label_names(item))
+    summary = item.get("issue_dependencies_summary")
+    blockers = summary.get("blocked_by") if isinstance(summary, dict) else None
+    opened = question_delay.instant(item.get("created_at"))
+    if not isinstance(number, int) or opened is None or isinstance(blockers, bool) or blockers != 0:
+        return None
+    if question_delay.kind_of(item) != "issue" or item.get("assignees") or item.get("assignee"):
+        return None
+    if READY not in labels or CLAIMED in labels or str(item.get("state", "open")).lower() != "open":
+        return None
+    return sla.Ticket(number, labels, opened)
+
+
 def pause_reason(project: Path) -> str | None:
     """The text of `.claude/PAUSED` (the reason the file gives), None when the project is not paused.
 
@@ -141,6 +166,29 @@ def tick(project: Path, run: Runner) -> int:
     if paused is not None:
         print(f"TICK: aucun agent lancé : l'usine est en pause (.claude/PAUSED : {paused})")
         return finish(project, "paused")
+    try:
+        rules = factory_slo.load_sla(project)
+        speed = factory_slo.load_speed_label(project)
+    except factory_slo.SloError as error:
+        print(f"TICK: clé illisible : {error}", file=sys.stderr)
+        return UNREADABLE
+    try:
+        items = question_delay.gh_list(run, project, f"{ISSUES}?state=open&labels={READY}&per_page=100")
+    except (RuntimeError, ValueError) as error:  # ValueError: an answer that is not JSON is a `gh` that failed
+        print(f"TICK: gh en échec : {error}", file=sys.stderr)
+        dispatch_trace.write("tick", project, launched=0, reason="gh")
+        return GH_FAILED
+    candidates = sorted((found for found in map(ready, items) if found is not None), key=lambda found: found.number)
+    ordered = sla.order(candidates, rules or {}, speed)
+    free = keys.slots or 0  # a tick that reached here has read `agent-slots`
+    chosen = ordered[:free]
+    print(f"TICK: tickets prêts : {len(ordered)}, places libres : {free}, agents lancés : 0")
+    if chosen:
+        listed = ", ".join(f"#{found.number}" for found in chosen)
+        print(f"SELECTION: {listed} (retenus seulement : ce tick ne revendique ni ne lance aucun agent)")
+    else:
+        print("SELECTION: aucune")
+    dispatch_trace.write("tick", project, ready=len(ordered), free=free, launched=0)
     return DONE
 
 
