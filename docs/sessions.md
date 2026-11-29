@@ -304,6 +304,7 @@ interactive ou un `CLAUDE_PID` inconnu, et (code 2) une passation qui ne nomme a
 | `CLAUDE_HANDOFF_TERMINAL` | le terminal par défaut du bureau | commande de terminal (`ghostty -e`, `gnome-terminal --`, `wt.exe` sous Windows) où ouvrir `claude attach <id>` ; sans elle, le terminal par défaut du bureau par `xdg-terminal-exec` (spécification freedesktop) quand il est installé, aucune fenêtre sinon (Windows, macOS) ; `off`, `0`, `false`, `no` ou vide : aucune fenêtre |
 | `CLAUDE_HANDOFF_RETRY_MINUTES` | aucune | minutes (1 à 1440) pendant lesquelles une copie détachée du relais réessaie après un refus en code 6, avec un recul de 30 s doublé jusqu'à 300 s ; absente ou vide, aucun nouvel essai ; une autre valeur est signalée telle quelle et ignorée (voir [Le nouvel essai d'un relais refusé](#le-nouvel-essai-dun-relais-refusé-code-6)) |
 | `CLAUDE_HANDOFF_CLOSE_DRY_RUN` | aucune | affiche le lancement et la fermeture sans rien lancer, compteur et passation intacts ; `0`, `false`, `no`, `off` ou vide le laissent coupé |
+| `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` | 600000 (Claude Code) | variable de Claude Code, que la passation ne lit pas : `dispatch.py tick` la pose à 7200000 sur chaque passage de `dispatch-command`, par-dessus la valeur héritée (voir [L'attente du travail de fond](usine-autonome.md#la-revendication-le-lancement-et-la-relance-ticket-8-partie-b2)) |
 
 ### Sous Windows
 

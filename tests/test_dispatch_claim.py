@@ -56,7 +56,7 @@ class Vanishing(Launch):
 
     lock: Path
 
-    def __call__(self, argv: list[str], cwd: Path, env: Mapping[str, str]) -> int:
+    def __call__(self, argv: list[str], cwd: Path, env: Mapping[str, str], run: object = None) -> int:
         self.lock.unlink()
         return super().__call__(argv, cwd, env)
 
@@ -293,7 +293,7 @@ class Relaunching(ClaimCase):
         pid = self.agent_pid()
 
         class Watching(Launch):
-            def __call__(self, argv: list[str], cwd: Path, env: Mapping[str, str]) -> int:
+            def __call__(self, argv: list[str], cwd: Path, env: Mapping[str, str], run: object = None) -> int:
                 seen.append(list(gh.comments.get(12, [])))  # what the ticket holds when the agent starts
                 return super().__call__(argv, cwd, env)
 
@@ -531,12 +531,15 @@ esac
                     [sys.executable, str(SCRIPT), "tick", str(where)], env=env, capture_output=True, text=True, encoding="utf-8", timeout=60,
                 )  # fmt: skip
                 took, lock = time.monotonic() - started, read(self.lock_file(where, 12))
+                assert lock is not None, done.stdout + done.stderr
+                alive = process_alive(lock.pid)
+                os.kill(lock.pid, signal.SIGKILL)
+                while not any(line["event"] == "end" for line in self.trace()) and time.monotonic() - started < 60:
+                    time.sleep(0.05)  # the process in between writes in this HOME, which must outlive it
             calls = log.read_text(encoding="utf-8").splitlines()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertLess(took, 30)
-        assert lock is not None
-        self.addCleanup(os.kill, lock.pid, signal.SIGKILL)
-        self.assertTrue(process_alive(lock.pid))
+        self.assertTrue(alive)
         self.assertNotEqual(lock.pid, os.getpid())
         self.assertEqual(lock.name, "forge-dispatch-12")
         self.assertTrue(any("assignees" in call for call in calls), calls)

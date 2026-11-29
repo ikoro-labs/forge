@@ -34,7 +34,7 @@ class Probing(Launch):
         self.write = write
         self.existed: list[bool] = []
 
-    def __call__(self, argv: list[str], cwd: Path, env: Mapping[str, str]) -> int:
+    def __call__(self, argv: list[str], cwd: Path, env: Mapping[str, str], run: object = None) -> int:
         self.existed.append(cwd.is_dir())
         if self.write:
             (cwd / self.write).write_text("work", encoding="utf-8")
