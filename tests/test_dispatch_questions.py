@@ -6,6 +6,7 @@ The tick claims the lock `q-<n>` and launches `dispatch.py question <project> <n
 spies: no agent and no `claude` is ever started, except by the one test that runs both scripts as processes.
 """
 
+import functools
 import io
 import json
 import os
@@ -87,12 +88,14 @@ class QGh(Gh):
 class Decider:
     """The `execute` of a runner: notes the call, answers an exit code and what the decider printed."""
 
-    def __init__(self, code: int = 0, result: str = TABLE + STAFF, raw: str | None = None, fail: Exception | None = None) -> None:
-        self.code, self.raw, self.fail = code, raw if raw is not None else json.dumps({"result": result}), fail
+    def __init__(self, code: int = 0, result: str = TABLE + STAFF, raw: str | None = None, fail: Exception | None = None, meanwhile: Callable[[], None] | None = None) -> None:
+        self.code, self.raw, self.fail, self.meanwhile = code, raw if raw is not None else json.dumps({"result": result}), fail, meanwhile
         self.calls: list[tuple[list[str], Path, dict[str, str]]] = []
 
     def __call__(self, argv: list[str], cwd: Path, env: Mapping[str, str]) -> tuple[int, str]:
         self.calls.append((argv, cwd, dict(env)))
+        if self.meanwhile:
+            self.meanwhile()
         if self.fail:
             raise self.fail
         return self.code, self.raw
@@ -150,6 +153,25 @@ class Runner(ClaimCase):
         self.assertEqual(code, 0, out)
         self.assertTrue(gh.sent[0].startswith("Décision (staff-engineer, P1) par défaut"), (gh.sent, out))
         self.assertIn("ready-for-agent", gh.labels(12))
+
+    def test_f_a_human_who_answers_while_the_decider_runs_is_not_overwritten(self) -> None:
+        """F-0003 (letter f): answered, flagged, or closed meanwhile: neither a decision nor a reminder, the lock is freed."""
+        states = {"answered": ticket(12, labels=("ready-for-agent",)), "flagged": ticket(12, labels=("needs-info", ATTENTION)), "closed": {**ticket(12, labels=("needs-info",)), "state": "closed"}}
+        for name, now in states.items():
+            for verdict in (TABLE + STAFF, "no verdict at all"):
+                with self.subTest(name, verdict=verdict[:6]), project(qworld()) as where:
+                    gh = self.world()
+                    code, out = self.run_it(where, gh, Decider(result=verdict, meanwhile=functools.partial(gh.issues.update, {12: now})))
+                    self.assertTrue(self.lock_gone(where))
+                self.assertEqual((code, gh.sent), (0, []), out)
+
+    def test_f_a_ticket_that_no_longer_waits_is_not_given_to_the_decider(self) -> None:
+        """F-0003 (letter f): checked before the launch too: the decider costs a session."""
+        gh, execute = self.world(), Decider()
+        gh.issues[12] = ticket(12, labels=("needs-info", ATTENTION))
+        with project(qworld()) as where:
+            code, out = self.run_it(where, gh, execute)
+        self.assertEqual((code, execute.calls, gh.sent), (0, [], []), out)
 
     def test_b_the_prompt_is_the_three_lines_and_the_number_as_data_and_nothing_else_of_the_comment(self) -> None:
         """F-0003 G5 (letter b): the rest of the comment, and the other comments, never reach the decider; a marker cannot be forged."""

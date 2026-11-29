@@ -333,11 +333,12 @@ def decide(root: Path, number: int, decider: str, run: Runner, execute: Executor
     delay_text = loaded[1]
     try:
         asked = g5_of(question_delay.gh_list(run, root, f"{ISSUES}/{number}/comments?per_page=100"), account(config, run, root))
+        waiting = question_delay.waits(question_delay.read_item(run, root, number))
     except (RuntimeError, ValueError) as error:
         print(f"QUESTION: gh en échec : {error}", file=sys.stderr)
         return GH_FAILED
-    if asked is None:
-        print(f"QUESTION: #{number} laissé : aucune question d'un agent à décider")
+    if asked is None or not waiting:
+        print(f"QUESTION: #{number} laissé : aucune question d'un agent à décider, ou le ticket n'attend plus")
         return DONE
     argv = [
         sys.executable, str(BOUNDED), "--memory-mb", str(memory), "--timeout", str(timeout), "--",
@@ -351,6 +352,9 @@ def decide(root: Path, number: int, decider: str, run: Runner, execute: Executor
     why, result = verdict_of(code, printed)
     try:
         item = question_delay.read_item(run, root, number)
+        if not question_delay.waits(item):
+            print(f"QUESTION: #{number} laissé : le ticket n'attend plus, rien n'est écrit")
+            return DONE
         if why is None:
             try:
                 question_delay.route_verdict(result, item, decider, delay_text, run, root, True)
@@ -565,8 +569,7 @@ class Dispatcher:
         for path in sorted(agent_lock.locks_dir(self.root).glob("q-*.json")):
             if path.stem[2:].isdigit() and agent_lock.status(self.root, path.stem) == "dead":
                 item = question_delay.read_item(self.run_gh, self.project, int(path.stem[2:]))
-                held = question_delay.label_names(item)
-                if question_delay.kind_of(item) == "issue" and str(item.get("state", "open")).lower() == "open" and NEEDS_INFO in held and ATTENTION not in held:
+                if question_delay.waits(item):
                     print(f"QUESTION: #{path.stem[2:]} : le décideur est mort sans verdict, rappel posé")
                     question_delay.apply(question_delay.reminder(item, "le décideur s'est arrêté sans verdict", delay_text), self.run_gh, self.project)
                 agent_lock.release(self.root, path.stem)

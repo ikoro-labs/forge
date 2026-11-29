@@ -64,7 +64,8 @@ MINUTES = re.compile(r"^(\d+)\s*min$")
 ABSENT = f"sans objet (clé `{KEY}` absente)"
 ATTENTION = "needs-your-attention"
 # Labels that say a human is awaited; the first two are answered by a default decision and removed.
-ANSWERABLE = ("ready-for-human", "needs-info")
+NEEDS_INFO = "needs-info"
+ANSWERABLE = ("ready-for-human", NEEDS_INFO)
 READY = "ready-for-agent"
 WAITING = (*ANSWERABLE, ATTENTION)
 # The first line of what `route` posts: it restarts the delay of the question.
@@ -119,6 +120,12 @@ def label_names(item: dict) -> list[str]:
 
 def kind_of(item: dict) -> str:
     return "pull request" if "pull_request" in item else "issue"
+
+
+def waits(item: dict) -> bool:
+    """True while `item` is an open issue that waits for an answer: `needs-info` held, `needs-your-attention` not."""
+    held = label_names(item)
+    return kind_of(item) == "issue" and str(item.get("state", "open")).lower() == "open" and NEEDS_INFO in held and ATTENTION not in held
 
 
 def instant(value: object) -> datetime | None:
