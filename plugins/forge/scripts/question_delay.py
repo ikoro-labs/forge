@@ -30,7 +30,8 @@ passes each due question to `forge:staff-engineer` or `forge:product-owner`.
       (question-default-delay)` says why and `needs-your-attention` is added where the item lacks it.
 
 Nothing is written without `--apply`; the plan is printed (`--json` for one document). The two
-comments restart the delay of `due`. A key `question-default-delay` absent is "sans objet": nothing is
+comments restart the delay of `due`. An applied plan adds one `question` line to the trace
+of the dispatcher (`dispatch_trace.py`). A key `question-default-delay` absent is "sans objet": nothing is
 listed, decided or written, and no delay is guessed. A delay it cannot read, or a key repeated, a
 verdict it cannot read, fail the command (code 2); a `gh` that fails, code 1. The standard library only.
 """
@@ -49,6 +50,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
 
+import dispatch_trace  # noqa: E402  the trace line of an applied question
 import factory_slo  # noqa: E402  its `gh` runner and its reader of paginated JSON
 import parse_output  # noqa: E402  the reader of the deciders' block
 import sla  # noqa: E402  the hooks' reader of a delay (`24 h`, `3 j`), which `min` extends here
@@ -242,6 +244,8 @@ class Plan:
     reason: str
     add_labels: list[str] = field(default_factory=list)
     remove_labels: list[str] = field(default_factory=list)
+    case: str = ""
+    recommendation: str = ""
 
     def to_dict(self, applied: bool) -> dict:
         return {
@@ -296,7 +300,7 @@ def plan_for(fields: dict[str, str], item: dict, agent: str, delay_text: str) ->
         remove = [name for name in held if name in ANSWERABLE]
         if remove and kind_of(item) == "issue" and READY not in held:
             add.append(READY)
-        return Plan("post-default", number, comment, "décision déléguée, posée par défaut", add, remove)
+        return Plan("post-default", number, comment, "décision déléguée, posée par défaut", add, remove, cell, decision)
     comment = (
         f"Rappel ({KEY}) : cette question attend une réponse depuis plus de {delay_text} et ne se "
         f"tranche pas par défaut ({why}).\n\n"
@@ -306,17 +310,24 @@ def plan_for(fields: dict[str, str], item: dict, agent: str, delay_text: str) ->
         f"L'étiquette `{ATTENTION}` la signale à l'humain, qui garde la décision."
     )
     add = [ATTENTION] if ATTENTION not in held else []
-    return Plan("remind-human", number, comment, why, add, [])
+    return Plan("remind-human", number, comment, why, add, [], cell, decision)
 
 
 def apply(plan: Plan, run: Runner, project: Path) -> None:
-    """Post the comment, then add and remove the labels, in that order; RuntimeError when `gh` fails."""
+    """Post the comment, then add and remove the labels, in that order; RuntimeError when `gh` fails.
+
+    Once GitHub accepted every write, one `question` line goes to the trace of the dispatcher (F-0003 A61, G3):
+    the ticket, the cell, the first line of the recommendation and the action, never the comment.
+    """
     base = f"{ISSUES}/{plan.item}"
     run(["gh", "api", f"{base}/comments", "-f", f"body={plan.comment}"], project)
     for label in plan.add_labels:
         run(["gh", "api", f"{base}/labels", "-f", f"labels[]={label}"], project)
     for label in plan.remove_labels:
         run(["gh", "api", "-X", "DELETE", f"{base}/labels/{label}"], project)
+    dispatch_trace.write(
+        "question", project, item=plan.item, case=plan.case or None, recommendation=plan.recommendation or None, action=plan.action
+    )
 
 
 def run_route(args: argparse.Namespace, run: Runner, now: datetime) -> int:
