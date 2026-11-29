@@ -29,6 +29,14 @@ version : la montée de version est celle de la session de publication.
 - Tests : `tests/test_dispatch_tick.py`, `tests/test_dispatch_trace.py` et `tests/test_agent_lock_slots.py` ;
   le tick a été essayé avec un `gh` simulé, puis comme processus avec un faux `gh`, sous Linux. Le champ
   `issue_dependencies_summary` d'une liste de l'API REST n'a pas été relevé sur un vrai dépôt.
+- Hooks : `agent_lock.py` (F-0003, ticket 8, partie b1) pose et reprend le verrou d'un ticket. `claim` le crée par
+  `O_CREAT | O_EXCL` avec le pid du tick et lève `LockHeld` devant un verrou vivant ou illisible ; il reprend le
+  verrou d'un processus mort par un verrou de reprise, et n'enlève le fichier que s'il est encore, octet pour octet,
+  le verrou mort lu, si bien que deux ticks qui l'ont lu ne s'écartent pas l'un l'autre. `attach` écrit le pid de
+  l'agent lancé sur le verrou par un fichier temporaire et `os.replace`, et `status` dit `absent`, `alive`, `dead`
+  ou `unreadable`. Aucun script ne les appelle encore : le tick lance et revendique à la partie b2.
+- Tests : `tests/test_agent_lock_claim.py`. Un test lance quatre processus qui partent ensemble sur un même verrou
+  mort : un seul gagne. Essayé sous Linux ; pas essayé sous Windows.
 - Skills : `forge:feature-design` lit le seuil de coupe dans `ticket-size-max`, écrit sur chaque ticket publié
   et sur chaque partie la ligne `Taille estimée : <n> lignes lisibles`, et coupe en parties du même ticket
   (`Refs #n`), jamais en tickets nouveaux. Sans la clé, la taille est estimée et écrite, et la coupe est « sans
