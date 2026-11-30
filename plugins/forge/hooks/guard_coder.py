@@ -118,8 +118,9 @@ CHECKS = frozenset(
     {"ruff", "mypy", "pyright", "flake8", "pylint", "black", "isort", "eslint", "prettier", "tsc"}
     | {"biome", "claude"}
 )
-# The programs a command that names `merge_grant.py` may run: each reads a file and starts none. The
-# lints, but not `claude`, which runs what it is asked; a word that only sets a variable runs nothing.
+# The programs a command that names `merge_grant.py` may run: none runs a file named in its words,
+# short of an alias it is given (`git -c alias.x=!...`, `gh alias set`). The lints, but not `claude`,
+# which runs what it is asked; "" is a simple command that only sets a variable.
 GRANT_READERS = (
     frozenset({"", "git", "gh", "cd", "pwd", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg"})
     | {"ls", "diff", "cmp", "nl", "cut", "sort", "uniq", "echo", "printf", "true", "false", "test", "["}

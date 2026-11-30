@@ -837,7 +837,7 @@ qui ne lance aucun fichier (`cat`, `grep`, `head`, `diff`, `echo`, `cd`...). Tou
 lanceur (`uv run`, `timeout`), un interpréteur, un shell, `cp`, `find`, `sed`, quoi qu'il reçoive. Un lint
 du fichier par `uv run` est donc refusé ; celui du dossier ne nomme pas le fichier et passe. Ce qui passe : un
 nom que le shell construit (motif, variable, substitution), un fichier qui lance ou importe le script, une copie
-lancée par une autre commande.
+lancée par une autre commande, un alias de `git` ou de `gh` qui le lance.
 
 Dans l'ordre : le jeton d'installation ; la PR ouverte et son dépôt ; la copie de `main` ; un fichier de la PR sous un
 chemin protégé ; le dernier verdict posté par `agent-login`, qui doit être un ACCEPT de la tête ; la commande de la
@@ -885,7 +885,7 @@ sortie. Un numéro qui n'est pas un entier rend `NOT RUN` sans ligne de trace, e
   variables), depuis les fichiers du plugin de son poste : un agent qui les change, ou qui lance sa propre copie,
   n'est pas arrêté.
 - Le refus du script lit les mots de la commande : un nom que le shell construit, un fichier qui lance ou
-  importe le script, une copie lancée par une autre commande passent. Un sous-agent autre que le coder,
+  importe le script, une copie lancée par une autre commande, un alias de `git` ou de `gh` passent. Un sous-agent autre que le coder,
   `forge:qc-gate`, les juges et les décideurs n'est pas refusé.
 - `guard_git` lit les clés sur la référence `origin/main` locale, comme toute clé protégée : un agent qui réécrit cette
   référence change ce que le garde lit.
