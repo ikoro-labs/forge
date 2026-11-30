@@ -887,8 +887,8 @@ class ExemptKeyDeclared(unittest.TestCase):
         text = " ".join((support.PLUGIN / "templates" / "usine.md").read_text(encoding="utf-8").split())
         section = text.split("## Clés protégées")[1].split(" Les autres clés")[0]
         self.assertIn("`ticket-pr-cap-exempt`", section)
-        self.assertIn("Trente-deux clés", section)
-        self.assertEqual(len(SENSITIVE_KEYS), 32)
+        self.assertIn("Trente-trois clés", section)
+        self.assertEqual(len(SENSITIVE_KEYS), 33)
 
 
 class ExemptCreation(unittest.TestCase):

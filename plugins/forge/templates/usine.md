@@ -19,14 +19,14 @@ relatifs à la racine du dépôt.
 
 ## Clés protégées : `docs/agents/usine-gardes.md`
 
-Trente-deux clés bornent les pouvoirs de l'agent : `agent-autonomy`, `agent-clock`, `agent-token-command`, `agent-login`, `protected-path`,
+Trente-trois clés bornent les pouvoirs de l'agent : `agent-autonomy`, `agent-clock`, `agent-token-command`, `agent-login`, `protected-path`,
 `gh-api-allow`, `owner-gesture`, `never-weaken`, `infra-hosts`, `infra-verify`, `pr-cap-raiser`,
 `ticket-pr-cap`, `ticket-pr-cap-since`, `ticket-pr-cap-exempt`, `ticket-pr-cap-small`, `ticket-budget`, `pr-token-budget`,
 `run-limits`,
 `e2e-run-limits`, `run-budget`,
 `budget-action`, `slo`, `accepting-human`, `validation-owner`, `validation-reviewer`, `pin-bump`,
-`readonly-agent`, `readonly-command`, `human-collections`, `dispatch-command`, `dispatch-relaunch-cap` et
-`agent-slots`. Elles gardent ici leur forme et leur section d'exemple, mais
+`readonly-agent`, `readonly-command`, `human-collections`, `merge-grant`, `dispatch-command`,
+`dispatch-relaunch-cap` et `agent-slots`. Elles gardent ici leur forme et leur section d'exemple, mais
 un projet les écrit dans un second fichier, `docs/agents/usine-gardes.md`, protégé comme les gardes
 (clé `protected-path`, `CODEOWNERS`) : un agent qui modifie `usine.md` ne change donc aucune de ces
 bornes. Les autres clés, dites libres, restent dans `usine.md`.
@@ -1183,6 +1183,24 @@ refus la cite. La clé se lit sur `origin/main`, jamais dans l'arbre de travail.
 objet (clé `human-collections` absente) » : aucune écriture n'est refusée.
 
 - `human-collections` : `<claude.ai/artifact/abc123 | decisions>`
+
+Le clic vérifié : une ligne `<contexte> | <commande>`, la commande portant `{pr}` et `{sha}`. La
+commande est celle du projet : elle sort 0 quand l'humain a autorisé la fusion de cette PR pour ce
+SHA de tête, 1 quand il ne l'a pas fait, et tout autre code (ou 60 secondes sans réponse) ne prouve
+rien. Sa sortie n'est ni lue ni recopiée. `merge_grant.py <projet> <pr>` la lance, poste sur la tête
+le statut de commit `<contexte>` à `success` sous `agent-login`, puis fusionne ; `guard_git` laisse
+alors un agent fusionner une PR qui touche un chemin de `protected-path`, par `gh pr merge` avec
+`--match-head-commit <sha>`. Il faut aussi `human-collections` (`guard_human_data` refuse alors à
+un agent d'écrire ces collections par l'outil `ArtifactData`, pas par un appel réseau depuis
+`Bash`), `agent-token-command` et `agent-login` (les agents agissent sous le jeton de l'application,
+pas sous celui de l'humain) : sans l'une d'elles, `merge_grant.py` ne pose jamais `success`. Ces clés
+ne prouvent pas à elles seules que le clic vient de l'humain : forge croit le code de sortie de la
+commande, et un agent qui tient le jeton de l'application peut poser le statut par un autre
+programme. La clé se lit dans `usine-gardes.md` sur `origin/main` et nulle part ailleurs. Sans la
+clé, « sans objet (clé `merge-grant` absente) » : la fusion d'une PR protégée
+reste à l'humain. La page `docs/usine-autonome.md` de forge dit les gestes de l'humain et les limites.
+
+- `merge-grant` : `<human-click | uv run python scripts/click.py {pr} {sha}>`
 
 The hosts of the project's infrastructure (a CI server, an LXD instance), by address, DNS name, ssh
 alias or `lxc` instance name, one per line: `guard_infra` admits only its read list on them, by
