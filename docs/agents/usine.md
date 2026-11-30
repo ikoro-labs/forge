@@ -58,6 +58,21 @@ La durée estimée au-delà de laquelle la part d'un ticket est coupée avant so
 
 - `part-duration-max` : `20`
 
+## Zones
+
+Les zones du code, par lesquelles le répartiteur sépare deux agents (ticket #462) : un ticket porte une étiquette
+`zone:<zone>` par zone qu'il touche, et deux tickets d'une même zone ne tournent pas ensemble. Une zone est un
+dossier de `plugins/forge/` ; les tests et la documentation n'en ont pas, presque chaque ticket les touchant.
+`zone-command` imprime la zone d'un fichier changé, ou une ligne vide hors zone ; `tests/test_repo_zones.py` la
+rejoue sur chaque dossier déclaré.
+
+- `zones` : `hooks`
+- `zones` : `scripts`
+- `zones` : `skills`
+- `zones` : `agents`
+- `zones` : `templates`
+- `zone-command` : `uv run --no-project --quiet python -c "import sys; p = sys.argv[1].split('/'); print(p[2] if len(p) > 3 and p[:2] == ['plugins', 'forge'] and p[2] in ('hooks', 'scripts', 'skills', 'agents', 'templates') else '')" {path}`
+
 ## Rejeu et contrôles
 
 - `ci-replay` : `uv run --no-project --quiet --with pytest==9.2.0 python -m pytest tests`
