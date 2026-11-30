@@ -20,9 +20,10 @@ les modèles à poids ouverts au lot C, par un seul agent de terminal ouvert (se
 qu'un projet peut mener la chaîne des features, le coder et la revue `forge:qc`, gardes comprises,
 depuis un autre outil que Claude Code, sans copie du plugin.
 
-Ce cadrage n'écrit que de la documentation. La construction attend que le lot 1 de F-0003 soit
-fusionné (#340), les deux touchant les hooks (section 7). L'audit du plugin est en annexe A, la
-correspondance aux standards en annexe B.
+Ce document de cadrage n'écrit que de la documentation. La décision du 2026-11-30 lève l'attente de
+fusion du lot 1 de F-0003 pour EXI-15 seulement ; Q4 reste en vigueur pour toute autre construction.
+Le risque de travaux simultanés avec #402 est borné par la spec. L'audit du plugin est en annexe A,
+la correspondance aux standards en annexe B.
 
 ## 1. Problème
 
@@ -77,7 +78,9 @@ Claude Code, se comporte exactement comme avant F-0004.
 ## 2. Périmètre
 
 Trois lots, dans l'ordre de la section 8, avec un premier incrément pris dans le lot B : un agent de
-code qui tourne sous Codex. Viennent ensuite le lot A, le reste du lot B puis le lot C. Le lot A ne
+code qui tourne sous Codex. La construction de cet incrément EXI-15 peut commencer avant la fusion
+du lot 1 de F-0003 ; viennent ensuite le lot A, le reste du lot B puis le lot C, toujours après cette
+fusion. Le lot A ne
 change aucun comportement sous Claude Code. Les lots B et C sont décidés par l'humain (Q2) : forge
 vise à être aussi indépendant de l'outil que possible. Ce que chacun promet dépend de sa sonde : un
 outil dont la sonde échoue reçoit un adaptateur sans gardes, documenté comme tel, où la clé
@@ -169,7 +172,7 @@ Sans objet (clé `entry-gate` absente) : les besoins de ce dépôt viennent de s
 | Aujourd'hui déjà, les gardes de forge tournent sous Codex sur une charge mal lue et laissent passer (risque non prouvé, aucun essai) | EXI-05 : charge illisible vaut refus ; une fixture de charge Codex par garde ; une ligne « non pris en charge sous Codex » dans `docs/installation.md` | Un test de fixture Codex qui rend « admis » |
 | Sans `agent_type` dans la charge de Codex, deux filtres de garde par rôle seraient inertes, en silence | La sonde Codex relève la charge réelle ; un filtre qui ne peut pas s'appliquer est dit par l'adaptateur | Un test de filtre de rôle qui passe sous Claude Code et pas sur une fixture Codex |
 | Régression sous Claude Code pendant l'extraction | Lot A par extraction pure, derrière les tests existants, attentes inchangées ; une PR par garde | Une méthode de test rouge, un essai de bout en bout en `FAIL` |
-| Collision avec le lot 1 de F-0003, qui touche aussi les hooks et le lancement des agents | Construction après sa fusion (décision de la section 7) ; la spec relit `hooks/` à sa tête | Un conflit de fusion sur `hooks/` |
+| Travail simultané avec #402 : des fichiers ou interfaces peuvent se recouper avec EXI-15 | La spec borne ce recouvrement et nomme comme dépendance tout fichier partagé avec #402 ; le reste de la construction attend la fusion du lot 1 de F-0003 | Un conflit ou une interface modifiée par les deux travaux |
 | Beaucoup de PR de chemins protégés, donc de fusions humaines (H1) | Grouper par garde ; dire dans la spec combien de PR touchent `hooks.json` | Plus de PR en attente de l'humain que de PR fusionnées sur une semaine |
 | Les standards bougent : une source secondaire dit Agent Plugins 1.0 en brouillon, la page de la spec le dit publié ; deux pages Codex se contredisent sur les sous-agents | `$schema` épinglé ; textes relus et datés avant la spec | Une page de référence changée depuis la lecture |
 | Un `plugin.json` à la racine gêne Claude Code, qui lit `.claude-plugin/plugin.json` | `claude plugin validate` dans la CI dès la première PR du lot A | Un avertissement ou un échec de `validate` |
@@ -213,9 +216,10 @@ second plugin reste hors dépôt. Les chiffres relevés par la session de pilota
 | 2026-11-28 | Q14, en partie : un accès à Codex d'un mois, facturé sur l'abonnement, sans clé d'API | ikoro-labs, relayé par sa session de pilotage (#395) | tour 2 |
 | 2026-11-28 | Q15 : Antigravity sondé d'abord, gardes inconnues jusqu'à la sonde, repli sans gardes ; jamais parité complète | `forge:staff-engineer` (T2) | tour 2 |
 | 2026-11-28 | Q16 : lot C sur Codex CLI avec un fournisseur à poids ouverts ; repli Qwen Code puis OpenCode ; herdr hors cible | `forge:staff-engineer` (T2 ; fusion H1) | tour 2 |
-| 2026-11-30 | Q1 révise la décision du 2026-11-28, tour 1 : un premier incrément du lot B, limité à un agent de code sous Codex, précède le lot A ; le reste suit. La cible est un agent de code qui tourne sous Codex avant le 2026-12-28, sans date garantie. La forme « deux lots, un point de décision » avait déjà été remplacée par Q2. Q4 reste inchangée : la construction attend la fusion du lot 1 de F-0003 | ikoro-labs, réponses relayées par sa session de pilotage, #395, commentaire 7276412805 | sans objet |
+| 2026-11-30 | Q1 révise la décision du 2026-11-28, tour 1 : un premier incrément du lot B, limité à un agent de code sous Codex, précède le lot A ; le reste suit. La cible est un agent de code qui tourne sous Codex avant le 2026-12-28, sans date garantie. La forme « deux lots, un point de décision » avait déjà été remplacée par Q2. Cette réponse laissait Q4 inchangée ; la réponse ultérieure du même jour (#395, commentaire 7277980264) lève son attente pour EXI-15 seul | ikoro-labs, réponses relayées par sa session de pilotage, #395, commentaire 7276412805 | sans objet |
 | 2026-11-30 | Q14 : la connexion Codex présente sur le poste est le compte à un mois d'accès ; `codex` est dans le `PATH` depuis cette date et `codex --version` ainsi que `codex login status` ont été lancés ; la suite de l'accès après le 2026-12-28 sera décidée au vu de l'essai | ikoro-labs, réponses relayées par sa session de pilotage, #395, commentaire 7276412805 | sans objet |
 | 2026-11-30 | Q17 : Ollama sur le poste pour la sonde, plus tard | ikoro-labs, réponse relayée par sa session de pilotage, #395, commentaire 7276412805 | sans objet |
+| 2026-11-30 | L'attente de Q4 est levée pour le premier incrément EXI-15 seulement. Le reste de la construction attend toujours la fusion du lot 1 de F-0003. Les gardes de cet incrément ne sont pas décidés par cette réponse et sont traités par la spec | ikoro-labs, réponse relayée par sa session de pilotage, #395, commentaire 7277980264 | sans objet |
 
 Les réponses de la séance `seances/2026-11-28-ikoro-labs-cadrage.md`, tour 1, sont reportées ci-dessus.
 Réponses humaines du 2026-11-30 relayées par la session de pilotage : #395, commentaire 7276412805.
@@ -233,7 +237,7 @@ Dates proposées par la session, amendées pour l'ordre décidé le 2026-11-30.
 | Vérification | Condition de poursuite | Si non atteinte |
 |---|---|---|
 | 2026-12-05 | Cadrage accepté après revue normale | Reporter les dates d'autant, sur l'issue de suivi |
-| Fusion du lot 1 de F-0003, au plus tôt 2026-12-12 | La spec s'écrit sur la tête de `main` qui le porte | Attendre ; rien ne se construit avant |
+| Fusion du lot 1 de F-0003, au plus tôt 2026-12-12 | La spec et la construction hors EXI-15 s'écrivent sur la tête de `main` qui le porte | Attendre pour le reste ; EXI-15 suit sa ligne dédiée |
 | 2026-12-19, sonde Codex, avant la fin de l'accès | Sur une vraie installation de Codex : les hooks d'un plugin se chargent, des charges réelles sont capturées pour chaque garde, y compris sous `codex exec` avec un fournisseur à poids ouverts (lot C) | Adaptateur Codex sans gardes documenté ; lot C sur le repli (Q16) |
 | 2026-12-28, premier incrément (date visée, non garantie) | Avant cette date, un ticket d'essai mené sous Codex jusqu'à une PR en brouillon (borne proposée par la session) ; la spec fixe les gardes et le protocole | Arrêter l'incrément à l'état atteint, consigner l'écart sur l'issue de suivi et décider de la suite de l'accès au vu de l'essai (Q14) |
 | 2027-01-15 | Lot A fusionné ; aucune attente de test changée ; essai de bout en bout sous Claude Code qui passe | Garder ce qui est fusionné ; le reste se commente sur l'issue de suivi |
