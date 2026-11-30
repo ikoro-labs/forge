@@ -28,9 +28,11 @@ retirant la ligne. Elle n'agit qu'une fois l'épingle montée à une version qui
 
 Le répartiteur (`dispatch.py tick`), allumé à la demande de l'humain du 2026-11-29 : un seul agent à la fois, une
 relance au plus, chaque agent borné à 20 $ (bornes choisies, pas mesurées ; aucun vrai agent n'a encore été lancé
-ainsi). Il agit tant que `agent-autonomy` est `on` et que `.claude/PAUSED` n'existe pas.
+ainsi). Il agit tant que `agent-autonomy` est `on` et que `.claude/PAUSED` n'existe pas. `--output-format json`
+fait imprimer à chaque lancement son résultat, d'où la trace de sa fin lit le coût (ticket #455) ; seule une
+version qui trace cette fin le lit, et aucun vrai `claude -p` n'a encore été essayé ainsi.
 
-- `dispatch-command` : `claude -p --permission-mode auto --max-budget-usd 20 --name {name} "/forge:feature-build {feature} --ticket {ticket}"`
+- `dispatch-command` : `claude -p --permission-mode auto --max-budget-usd 20 --output-format json --name {name} "/forge:feature-build {feature} --ticket {ticket}"`
 - `dispatch-relaunch-cap` : `1`
 - `agent-slots` : `1`
 
