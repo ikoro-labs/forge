@@ -102,6 +102,16 @@ class TheStatusOnTheHead(unittest.TestCase):
                 code, err = hook(github, command)
                 self.assertEqual(code, 2, err)
 
+    def test_a18_an_agent_cannot_write_the_status_by_gh_api(self) -> None:
+        """F-0003 A18: no proven click, no `success`: the agent's own `gh api` post of it is refused."""
+        endpoint = f"repos/acme/shop/statuses/{HEAD}"
+        fields = "-f state=success -f context=human-click"
+        for command in (f"gh api -X POST {endpoint} {fields}", f"gh api {endpoint} {fields}"):
+            with self.subTest(command=command), grant_world.world() as github:
+                code, err = hook(github, command)
+                self.assertEqual(code, 2, err)
+                self.assertIn("gh api", err)
+
     def test_a21_a89_a23_without_the_keys_a_status_lifts_nothing(self) -> None:
         """F-0003 A21, A23 and A89: a status proves a click only while all four keys are declared."""
         for absent in ("merge-grant", "human-collections", "agent-token-command", "agent-login"):
