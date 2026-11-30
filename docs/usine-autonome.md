@@ -806,9 +806,15 @@ clic un statut de commit posé sur la tête cliquée.
 - `<contexte>` est le contexte du statut de commit, `human-click` par exemple.
 - `<commande>` porte `{pr}` et `{sha}`. Elle sort 0 quand le clic de l'humain pour cette PR et cette tête est là, 1
   quand il n'y est pas ; tout autre code, ou pas de réponse en 60 secondes, ne prouve rien. Seul son code compte : sa
-  sortie n'est ni lue ni recopiée. Elle tourne dans le dossier du projet, sous le jeton d'installation des agents.
-- La clé se lit dans `usine-gardes.md` tel qu'`origin/main` le tient, et nulle part ailleurs : ni dans l'arbre de
-  travail, ni dans `usine.md`.
+  sortie n'est ni lue ni recopiée. Elle tourne sous le jeton d'installation des agents, dans une copie neuve de la
+  branche `main` lue sur GitHub, effacée ensuite : un fichier changé dans l'arbre de travail ou sur la branche de la PR
+  ne compte pas, et un fichier ignoré par git ou un environnement installé dans le dossier du projet n'y est pas. La
+  commande ne doit lancer que des fichiers de cette copie, ou des fichiers qu'un agent ne peut pas écrire.
+- La clé se lit dans `usine-gardes.md`, jamais dans l'arbre de travail ni dans `usine.md`. `guard_git` la lit sur
+  `origin/main` du projet de la session. `merge_grant.py` reçoit un dossier de son appelant, dont il ne croit pas les
+  clés : il relit `main` sur GitHub, dans le dépôt de la PR, et n'accorde rien si les clés du clic y sont absentes ou
+  diffèrent de celles du dossier. `protected-path`, `agent-autonomy` et `merge-method` qu'il applique viennent de
+  cette copie.
 - Un clic ne se prouve que si `human-collections`, `agent-token-command` et `agent-login` sont là aussi. Sinon aucun
   `success` n'est posé, et la sortie nomme la clé qui manque.
 
@@ -821,8 +827,11 @@ clic un statut de commit posé sur la tête cliquée.
 uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/scripts/merge_grant.py" <projet> <pr>
 ```
 
-Dans l'ordre : le jeton d'installation ; la PR ouverte, avec un fichier sous un chemin protégé ; le dernier verdict
-posté par `agent-login`, qui doit être un ACCEPT de la tête ; la commande de la clé ; le statut `success` sur la tête
+`guard_coder` et `guard_readonly` refusent ce script au coder, à `forge:qc-gate` et aux juges.
+
+Dans l'ordre : le jeton d'installation ; la PR ouverte et son dépôt ; la copie de `main` ; un fichier de la PR sous un
+chemin protégé ; le dernier verdict posté par `agent-login`, qui doit être un ACCEPT de la tête ; la commande de la
+clé ; le statut `success` sur la tête
 (il n'est pas reposé s'il y est déjà) ; la fusion `gh pr merge <pr> --<méthode> --match-head-commit <tête>`, avec un
 corps écrit sauf en `rebase`, et seulement si `guard_git` laisserait un agent lancer cette commande. La branche de tête
 reste sur `origin`. Un push change la tête : le clic ne vaut plus, il en faut un autre.
@@ -831,8 +840,8 @@ reste sur `origin`. Un push change la tête : le clic ne vaut plus, il en faut u
 | --- | --- | --- |
 | `GRANTED : ...` | 0 | le statut est sur la tête et la PR est fusionnée |
 | `WAITING : ...` | 0 | la commande sort 1 : pas de clic pour cette tête ; rien n'est posté, aucune étiquette ne bouge |
-| `NOT RUN : <raison>` | 1 | une clé manque ou est mal formée, pas de jeton, PR fermée ou illisible, pas d'ACCEPT de la tête, commande en échec ou muette, statut posé sous un autre compte, fusion refusée (`statut posé, fusion non faite : ...`) |
-| `sans objet ...` | 0 | clé `merge-grant` ou `protected-path` absente, ou aucun fichier de la PR sous un chemin protégé |
+| `NOT RUN : <raison>` | 1 | une clé manque ou est mal formée, pas de jeton, PR fermée ou illisible, `main` illisible sur GitHub, clés du dossier différentes de celles de `main`, pas d'ACCEPT de la tête, commande en échec ou muette, statut posé sous un autre compte, fusion refusée (`statut posé, fusion non faite : ...`) |
+| `sans objet ...` | 0 | clé `merge-grant` absente du dossier ou de `main` sur GitHub, clé `protected-path` absente, ou aucun fichier de la PR sous un chemin protégé |
 
 **Ce que `guard_git` accepte.** Le refus de `protected-path`, et lui seul, tombe quand tout est vrai : les quatre clés
 sont là ; la commande est `gh pr merge` par numéro ou sur la branche courante, sans `-R`, `GH_REPO`, adresse, `--admin`
@@ -846,8 +855,8 @@ sortie. Un numéro qui n'est pas un entier rend `NOT RUN` sans ligne de trace, e
 
 **Les gestes de l'humain**, dans `usine-gardes.md` sauf mention :
 
-1. installer l'application des agents, lui donner l'écriture des statuts de commit, poser `agent-token-command` et
-   `agent-login` ;
+1. installer l'application des agents, lui donner l'écriture des statuts de commit et la lecture du contenu, poser
+   `agent-token-command` et `agent-login` ;
 2. poser `human-collections` sur la collection où sa page écrit le clic ;
 3. écrire la commande qui lit ce clic, et poser `merge-grant` ;
 4. ne jamais admettre dans `gh-api-allow` une écriture sous `repos/*/*/statuses/` ;
@@ -857,16 +866,28 @@ sortie. Un numéro qui n'est pas un entier rend `NOT RUN` sans ligne de trace, e
    de la branche de base : `merge_grant.py` ne le pose que sur une PR qui touche un chemin protégé, et un contexte exigé
    tel quel bloquerait toute autre PR. À trancher avant ce geste.
 
-**Ce qui n'est pas couvert.** Les agents tiennent le jeton de l'application qui poste le statut et les verdicts.
-`guard_git` refuse un `gh api` qui écrit un statut, mais ni un appel à l'API par un autre programme (`curl`, un script),
-ni un verdict qu'un agent écrirait à la place de `forge:qc`. Le plugin ne protège pas la commande du clic quand elle vit
-dans le dépôt. Une protection de branche qui exige la revue d'un propriétaire de code refuse toujours la fusion : le
-statut ne la lève pas. Le tick du répartiteur ne lance pas `merge_grant.py` : seul `forge:qc` le fait.
+**Ce qui n'est pas couvert.** Les gardes préviennent un accident, pas une intention.
+
+- Les agents tiennent le jeton de l'application qui poste le statut et les verdicts. `guard_git` refuse un `gh api` qui
+  écrit un statut, mais ni un appel à l'API par un autre programme (`curl`, un script), ni un verdict qu'un agent
+  écrirait à la place de `forge:qc`.
+- `merge_grant.py` et la commande du clic tournent dans l'environnement de l'agent qui les lance (`PATH`, `HOME`,
+  variables), depuis les fichiers du plugin de son poste : un agent qui les change, ou qui lance sa propre copie,
+  n'est pas arrêté.
+- Le refus du script lit les mots de la commande : un fichier renommé ou un code qui l'importe passe. Un sous-agent
+  autre que le coder, `forge:qc-gate` et les juges n'est pas refusé.
+- `guard_git` lit les clés sur la référence `origin/main` locale, comme toute clé protégée : un agent qui réécrit cette
+  référence change ce que le garde lit.
+- La copie de `main` ne vaut que ce que vaut la protection de cette branche sur GitHub. Un fichier de la commande du
+  clic qui n'est pas sous `protected-path` peut y entrer par une PR qu'un agent fusionne seul.
+
+Une protection de branche qui exige la revue d'un propriétaire de code refuse toujours la fusion : le statut ne la lève
+pas. Le tick du répartiteur ne lance pas `merge_grant.py` : seul `forge:qc` le fait.
 
 **Essayé, pas essayé.** Essayé sous Linux avec un faux `gh`, de vraies commandes de jeton et de clic et un dépôt
-temporaire. Pas essayé : un vrai GitHub (dont le compte que porte un statut posé par une application et la forme des
-pages de `gh api --paginate`), une vraie application, une vraie page, un clic de bout en bout, Windows, où une commande
-qui dépasse son délai n'est tuée qu'à sa racine.
+temporaire. Pas essayé : un vrai GitHub (dont le compte que porte un statut posé par une application, la forme des
+pages de `gh api --paginate` et l'archive de `main` rendue par `gh api`), une vraie application, une vraie page, un
+clic de bout en bout, Windows, où une commande qui dépasse son délai n'est tuée qu'à sa racine.
 
 ## Les alertes d'inactivité et d'usage (ikoro-labs/forge#424, A7 et A8)
 

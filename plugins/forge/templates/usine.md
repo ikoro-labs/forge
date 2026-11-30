@@ -1196,11 +1196,14 @@ un agent d'écrire ces collections par l'outil `ArtifactData`, pas par un appel 
 pas sous celui de l'humain) : sans l'une d'elles, `merge_grant.py` ne pose jamais `success`. Ces clés
 ne prouvent pas à elles seules que le clic vient de l'humain : forge croit le code de sortie de la
 commande, et un agent qui tient le jeton de l'application peut poser le statut par un autre
-programme. La clé se lit dans `usine-gardes.md` sur `origin/main` et nulle part ailleurs. Sans la
-clé, « sans objet (clé `merge-grant` absente) » : la fusion d'une PR protégée
-reste à l'humain. La page `docs/usine-autonome.md` de forge dit les gestes de l'humain et les limites.
+programme. La clé se lit dans `usine-gardes.md`, jamais dans l'arbre de travail : `guard_git` sur
+`origin/main`, `merge_grant.py` aussi sur la branche `main` lue sur GitHub, qui doit déclarer les
+mêmes clés du clic. La commande tourne dans une copie neuve de cette branche : elle ne lance que des
+fichiers de la copie, placés sous `protected-path`, ou des fichiers qu'un agent ne peut pas écrire.
+Sans la clé, « sans objet (clé `merge-grant` absente) » : la fusion d'une PR protégée reste à
+l'humain. La page `docs/usine-autonome.md` de forge dit les gestes de l'humain et les limites.
 
-- `merge-grant` : `<human-click | uv run python scripts/click.py {pr} {sha}>`
+- `merge-grant` : `<human-click | uv run --no-project --quiet python scripts/click.py {pr} {sha}>`
 
 The hosts of the project's infrastructure (a CI server, an LXD instance), by address, DNS name, ssh
 alias or `lxc` instance name, one per line: `guard_infra` admits only its read list on them, by
