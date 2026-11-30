@@ -29,7 +29,7 @@ FREE_KEYS = frozenset(
         "output-agent-format", "output-extra-keys", "output-template", "output-words-comment",
         "output-words-paragraph", "output-words-pr", "output-words-report-mail",
         "output-words-session-reply", "output-words-subagent-return", "output-words-ticket",
-        "pr-template", "product-source", "property-test-lib", "question-default-delay",
+        "part-duration-max", "pr-template", "product-source", "project-idle-max", "property-test-lib", "question-default-delay",
         "recording-command", "recurring-finding", "red-replay", "release-tag", "release-trigger",
         "report-attention-label", "report-digest-hour", "report-host", "report-host-floor",
         "report-host-probe", "report-main-workflow", "report-repo", "required-contexts",
@@ -37,7 +37,7 @@ FREE_KEYS = frozenset(
         "shared-resource", "size-check", "sla", "slo-issue", "slo-review-date", "source-author",
         "speed-label", "stack", "test-path", "test-skill", "ticket-size-max", "ticket-skill", "trace-check", "trace-replay",
         "trimmed-command", "ui-forbidden-word", "ui-labels", "validation-cases",
-        "zone-command", "zones",
+        "weekly-usage-alert", "zone-command", "zones",
     }
 )  # fmt: skip
 

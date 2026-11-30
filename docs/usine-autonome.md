@@ -23,12 +23,15 @@ gabarit `plugins/forge/templates/usine.md` donne la forme de chacune.
 | `human-collections` | `docs/agents/usine-gardes.md` | les collections de pages (`<adresse de l'artefact> \| <collection>`) que le garde `guard_human_data` ferme aux écritures d'un agent |
 | `merge-grant` | `docs/agents/usine-gardes.md` | `<contexte> \| <commande>` : la commande qui dit si l'humain a cliqué pour une PR et une tête, dont `merge_grant.py` fait un statut de commit que `guard_git` accepte |
 | `ticket-size-max` | `docs/agents/usine.md` | le seuil de taille d'un ticket, en lignes lisibles, que `forge:feature-design` compare à l'estimation au découpage |
+| `part-duration-max` | `docs/agents/usine.md` | la durée estimée, en minutes, au-delà de laquelle `forge:feature-build` coupe la part d'un ticket avant de lancer son coder |
 | `zones` | `docs/agents/usine.md` | les zones du projet, une par ligne, dont `forge:feature-design` et `forge:feature-build` tirent les étiquettes `zone:<zone>` d'un ticket et d'une PR |
 | `zone-command` | `docs/agents/usine.md` | la commande, avec `{path}`, qui range un fichier changé d'une PR dans une zone, que `forge:feature-build` lance par `zone_labels.py pr` |
 | `dispatch-tick` | `docs/agents/usine.md` | le délai entre deux passes du répartiteur (`<n> min`, `h` ou `j`), que la minuterie du poste lit ; `dispatch.py tick` lit qu'il est là |
 | `dispatch-command` | `docs/agents/usine-gardes.md` | la commande qui lance un agent, avec `{feature}`, `{ticket}` et `{name}` ; `dispatch.py tick` la lance pour chaque ticket qu'il revendique ou relance |
 | `dispatch-relaunch-cap` | `docs/agents/usine-gardes.md` | le nombre de relances d'un même ticket, un entier (0 compris), que `dispatch.py tick` compte par les commentaires de relance du ticket |
 | `agent-slots` | `docs/agents/usine-gardes.md` | le nombre de places, un entier au-dessus de 0, que `dispatch.py tick` retranche des verrous tenus |
+| `project-idle-max` | `docs/agents/usine.md` | la durée sans activité (`<n> min`, `h` ou `j`) au bout de laquelle `dispatch.py tick` signale un ticket revendiqué qu'il ne reprend pas |
+| `weekly-usage-alert` | `docs/agents/usine.md` | le seuil d'usage hebdomadaire, en pourcentage, auquel `usage_alert.py` alerte sur l'issue de suivi |
 
 ## L'identité GitHub des agents
 
@@ -476,6 +479,19 @@ tourne pas et aucune valeur n'est devinée. Un projet qui n'écrit pas la clé p
 `- \`ticket-size-max\` : \`1000\`` dans le `usine.md` de son projet. La clé ne borne aucun pouvoir de l'agent :
 elle est libre, une PR ordinaire la change. Ce dépôt ne la déclare pas encore.
 
+## La durée d'une part : la clé `part-duration-max` (ticket #424, A4)
+
+La clé libre `part-duration-max`, une ligne de `docs/agents/usine.md` (un nombre entier de minutes au-dessus de
+0), borne la durée estimée d'une part. `forge:feature-design` écrit sur chaque ticket une ligne
+`Durée estimée : <n> min`, et `Durée estimée (partie k) : <n> min` pour chaque partie d'un ticket coupé.
+Avant la prise d'un ticket, et avant chaque coder qui livre une partie, `forge:feature-build` lance
+`ticket_budget.py duree <projet> <corps> [--partie k]` : 0, la part part ; 1, elle est estimée au-dessus de la
+clé et se coupe en parties du même ticket ; 3, la ligne manque (un ticket publié avant la clé, par exemple),
+la session l'estime et l'écrit ; 2, la clé, le corps ou la ligne ne se lit pas. C'est une règle des deux
+skills et la lecture d'une ligne : aucun hook n'empêche de lancer un coder sans l'avoir passée, et rien ne
+compare ici l'estimation à la durée réelle. Sans la clé, « sans objet (clé `part-duration-max` absente) ». Ce
+dépôt la déclare à 20.
+
 ## Les zones d'un ticket et d'une PR : les clés `zones` et `zone-command` (ticket 10, partie b)
 
 Deux clés libres de `docs/agents/usine.md` rangent le travail par zone du code. `zones` liste les zones du
@@ -618,6 +634,34 @@ il est laissé, et le tick prend le suivant.
 `agent-token-command`, l'agent reçoit l'environnement de l'App, bâti avant la revendication : une identité qui ne se
 bâtit pas ne revendique rien (code 2). Le pid de l'agent est écrit sur le verrou (`agent_lock.attach`).
 
+**L'attente du travail de fond.** Chaque passage de `dispatch-command`, revendication ou relance, reçoit
+`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=7200000` (2 h), par-dessus la valeur que le tick aurait héritée. La
+documentation de Claude Code (page des variables d'environnement, lue le 2026-11-29) la décrit comme le plafond
+d'attente inactive du travail de fond (sous-agents, workflows) après le dernier tour de `claude -p` : 600000 (10 min)
+par défaut, le compte repart à chaque tour pris sur un résultat de fond, une commande de fond lancée par la
+conversation principale tient le passage ouvert au-delà, et Claude Code la lit depuis la version 2.1.182. Ce n'est pas
+la durée maximale d'un passage. Le décideur d'une question ne la reçoit pas : son délai est celui de `run-limits`.
+
+**La fin d'un passage.** Seul le parent d'un processus lit son code de sortie. Le tick lance donc, détaché,
+`dispatch.py run <projet> <n> <essai> <commande en JSON>`, un processus intermédiaire qui lance la commande, rend son
+pid au tick, l'attend, puis ajoute à la trace une ligne `end` : `ticket`, `attempt`, `code` (le code de sortie,
+négatif quand un signal l'a terminée) et `seconds`. Le pid écrit sur le verrou reste celui de la commande : le verrou
+se lit vivant pendant le passage et mort après, défaire une revendication arrête la commande, et une commande qui ne
+peut pas être lancée la défait comme avant. Le processus intermédiaire ne relève la fin de la commande (`wait`)
+qu'une fois ce pid sur le verrou, ou après 5 s : sous Linux, le tick lit ainsi l'heure de départ d'une commande finie
+aussitôt. Sous Windows, un processus terminé ne donne plus son heure de départ : la revendication d'une commande finie
+avant cette lecture est défaite, comme pour tout pid sans heure de départ (lu dans le code, non essayé sous Windows).
+
+La sortie de la commande va dans un fichier temporaire, effacé à sa fermeture, et non dans un tube : un processus que
+la commande laisse derrière elle ne retarde pas la ligne. Quand cette sortie est le résultat JSON de `claude -p`
+(`--output-format json`, ou avec `--verbose` la liste des messages), la ligne ajoute `cost_usd` (`total_cost_usd`,
+une estimation du client et non la facture) et `result` (`subtype`, gardé s'il vaut `success`, `error_max_turns`,
+`error_during_execution`, `error_max_budget_usd` ou `error_max_structured_output_retries`). Toute autre sortie, le
+texte et `stream-json` compris, laisse la ligne sans ces deux champs : le coût n'est donc tracé que si
+`dispatch-command` porte `--output-format json`. La ligne ne porte ni commande, ni jeton, ni texte de la sortie. Un
+processus intermédiaire tué avant la fin n'écrit pas de ligne `end` ; le verrou, qui nomme la commande, n'en dépend
+pas.
+
 **Défaire.** Une prise qui échoue défait les précédentes en ordre inverse (étiquette, assigné, arbre de travail, verrou), arrête l'agent
 déjà parti et le tick en code 1 ; un assigné que GitHub ignore en silence compte pour un échec. Le défaire ne retire que
 ce que le tick a posé : celui d'une relance laisse le verrou, que le tick suivant lit mort et compte. S'il échoue par
@@ -634,10 +678,14 @@ nouvelles revendications.
 **Le plafond.** Au nombre de relances de `dispatch-relaunch-cap`, le ticket perd `agent-claimed` et l'assigné et gagne
 `needs-your-attention` et un commentaire, même sans place libre. Sans la clé, la sortie dit « sans objet (clé
 `dispatch-relaunch-cap` absente) » et le ticket gagne seulement `needs-your-attention`. La trace (`claim`, `relaunch`,
-`cap`) porte le ticket et l'essai (1 à la revendication, `n + 1` à la relance `n`), sans jeton ni texte de commentaire.
+`cap`, `end`) porte le ticket et l'essai (1 à la revendication, `n + 1` à la relance `n`), sans jeton ni texte de
+commentaire.
 
 **Essayé, pas essayé.** Essayé sous Linux : un `gh` simulé qui garde les tickets, un lancement simulé, puis le tick
-comme processus avec un faux `gh` et un faux agent. Pas essayé : un vrai agent, un vrai `gh` (les appels `-X POST` et
+comme processus avec un faux `gh` et un faux agent, et le lancement réel du processus intermédiaire sur de faux agents
+écrits en Python (sortie texte ou JSON, fin immédiate, enfant laissé en route, revendication défaite). Pas essayé : un
+vrai agent, donc ni l'effet de la variable d'attente ni la forme que `claude` imprime (lue dans sa documentation et,
+pour la liste avec `--verbose`, dans le binaire 2.1.332), un vrai `gh` (les appels `-X POST` et
 `-X DELETE` avec `-f`, l'assignation d'un compte `[bot]`) et Windows. Si le tick est tué entre le lancement et `attach`,
 le suivant lance un second agent : la fenêtre n'est pas fermée.
 
@@ -656,6 +704,11 @@ coureur attend que le verrou porte son pid, lance `claude -p --agent forge:<déc
 lui donne que les trois lignes G5 entre `<<<DONNEES` et `DONNEES>>>` (chaque `<<<` et `>>>` est ôté, jusqu'à n'en plus
 rester), puis applique le verdict avec le délai qu'il lit lui-même sur `origin/main`.
 
+**La borne de dépense.** La commande du décideur porte `--max-budget-usd 5` (ticket ikoro-labs/forge#460) : le montant est
+écrit dans `dispatch.py`, aucune clé ne le change, et il vaut pour chaque lancement de décideur. La dépense de l'agent d'un
+ticket, elle, reste celle que le projet écrit dans `dispatch-command`. Un décideur qui sort avec un code non nul suit la règle
+ci-dessous : un rappel et `needs-your-attention`.
+
 **Écart à A58.** A58 fait lancer le décideur par le tick. Le tick lance un coureur détaché, qui lance le décideur puis applique
 son verdict : comme pour un agent, il n'attend pas un décideur qui peut durer jusqu'au délai de `run-limits`.
 
@@ -668,8 +721,9 @@ coureur **garde** son verrou, que le tick suivant trouve mort et règle par un r
 lancé, le code reste 0. `question_delay.apply` écrit la ligne `question` (A61) une fois GitHub d'accord, sans corps de commentaire.
 
 **Essayé, pas essayé.** Sous Linux, avec un `gh`, un lanceur et un décideur injectés, puis un faux `gh` et un faux `claude` sur le
-`PATH`. Pas essayé : un vrai `claude`, `forge:product-owner`, un vrai `gh`, Windows. Lacunes : un tick tué entre le lancement et
-l'écriture du pid laisse le coureur attendre en vain ; question, décision par défaut, agent, nouvelle question n'est pas borné.
+`PATH`. Pas essayé : un vrai `claude` (donc ce qu'il fait en atteignant la borne de dépense), `forge:product-owner`, un vrai `gh`,
+Windows. Lacunes : un tick tué entre le lancement et l'écriture du pid laisse le coureur attendre en vain ; question, décision
+par défaut, agent, nouvelle question n'est pas borné.
 
 ## Les agents en parallèle (ticket 9)
 
@@ -812,3 +866,42 @@ statut ne la lève pas. Le tick du répartiteur ne lance pas `merge_grant.py` : 
 temporaire. Pas essayé : un vrai GitHub (dont le compte que porte un statut posé par une application et la forme des
 pages de `gh api --paginate`), une vraie application, une vraie page, un clic de bout en bout, Windows, où une commande
 qui dépasse son délai n'est tuée qu'à sa racine.
+
+## Les alertes d'inactivité et d'usage (ikoro-labs/forge#424, A7 et A8)
+
+**Un ticket inactif (A7).** Après les lancements et les questions, le tick regarde chaque ticket `agent-claimed` qu'il ne
+reprend pas : agent vivant (`agent running`), verrou illisible (`lock unreadable`), ou aucun verrou et un assigné qui n'est
+pas `agent-login` (`no dispatcher lock`). Quand la dernière mise à jour (`updated_at`) du ticket et des PR qui le citent a au
+moins `project-idle-max`, il poste `forge-dispatch: no activity for {n} min. Not resumed: {raison}. Nothing stopped. No
+relaunch while needs-your-attention is set.` puis pose `needs-your-attention`. Il n'arrête aucun agent et ne retire ni
+l'assigné, ni l'étiquette `agent-claimed`, ni le verrou. Un agent mort sous le plafond reçoit la relance existante, et rien de
+plus.
+
+**Une fois par arrêt.** L'étiquette est l'état : un ticket qui la porte est laissé, et un agent qui meurt ensuite n'est pas
+relancé tant qu'elle est posée. La retirer compte comme une activité : un nouveau délai court. Sont aussi laissés un ticket
+qu'une PR fusionnée ferme, un ticket dont la PR ouverte porte l'étiquette, une usine en pause ou sans `agent-autonomy`. La
+session de `forge:feature-build` n'envoie ces alertes à aucun décideur.
+
+**Pannes.** Sans la clé, « sans objet (clé `project-idle-max` absente) ». Une clé répétée ou illisible : code 2, après les
+lancements. Le commentaire passe avant l'étiquette : si GitHub refuse l'étiquette, le ticket est signalé de nouveau après un
+autre délai ; si `gh` refuse le commentaire, aucune étiquette n'est posée et le tick sort en code 1.
+
+**Non couvert.** Un résultat d'agent non lu n'est pas vérifié. Une poussée sur une branche sans PR ne compte pas comme une
+activité. Seul le minuteur du poste (`dispatch-tick`) fait venir l'alerte.
+
+**L'usage de la semaine (A8).** `usage_alert.py <projet> <issue de suivi>` lit, en 20 s au plus et sans appel de modèle,
+la ligne `Current week (all models): <n>% used` de `claude -p /usage`, lancé dans un dossier temporaire. `forge:feature-build`
+le lance au début du passage et après chaque fusion. Au seuil de `weekly-usage-alert`, il pose `needs-your-attention` sur
+l'issue de suivi puis le commentaire `forge (usage_alert): weekly usage {p} %, threshold {t} %. Nothing blocked.`, avec une
+marque cachée qui nomme la semaine. Moins de 7 jours après, la même semaine n'est pas redite ; seule compte la marque d'un
+propriétaire, d'un membre, d'un collaborateur ou d'`agent-login`, car un inconnu peut commenter un dépôt public.
+
+**Codes.** 0 sous le seuil ou clé absente (« sans objet (clé `weekly-usage-alert` absente) »), 1 seuil atteint, même si `gh`
+refuse l'alerte, 2 appel ou clé illisible, 3 usage non lu : `Weekly usage unread`, que le compte rendu reprend. Aucun
+code n'arrête le passage. Le tick ne lit pas l'usage.
+
+**Essayé, pas essayé.** Sous Linux, avec un `gh` et un lancement simulés, une horloge fixée et un faux `claude`. Sur Claude
+Code 2.1.332, le 2026-11-29 et sur un seul poste : cinq lectures de `claude -p /usage`, de 4,7 à 16,1 s, dont la dernière
+par la fonction de lecture du script, qui y a trouvé la ligne et la semaine. La marge sous 20 s est donc mince. Pas essayé :
+le script entier contre un vrai `gh` (dont `updated_at` et `author_association`), un vrai minuteur, une session qui suit le
+skill, Windows.

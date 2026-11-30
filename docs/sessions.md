@@ -217,10 +217,12 @@ du même état sans le recalculer de mémoire. Si la commande échoue, la passat
 seuil comme à la demande ; aucun hook ne lit le corps de la passation, c'est donc une consigne et non
 une garde.
 
-`jetons_agents` porte les jetons d'agents par ticket (ticket #72, clé `ticket-budget`) : une liste
-d'éléments `- #n <rôle> <jetons>`, que `ticket_budget.py passation` imprime et que
-`ticket_budget.py reprendre` recharge, pour que le relais reprenne les sommes au lieu de repartir de
-zéro. Un nombre seul (`jetons_agents: 0`, les passations d'avant le budget) ne porte rien.
+`jetons_agents` porte les jetons d'agents par ticket (ticket #72, clé `ticket-budget`) et les agents
+de chaque PR (ticket #424, clé `pr-token-budget`) : une liste d'éléments `- #n <rôle> <jetons>` et
+`- PR #m <rôle> <identifiant d'agent>`, que `ticket_budget.py passation` imprime et que
+`ticket_budget.py reprendre` recharge, pour que le relais reprenne les sommes et les inscriptions au
+lieu de repartir de zéro. Les journaux que les inscriptions désignent restent sur le poste qui les a
+écrits. Un nombre seul (`jetons_agents: 0`, les passations d'avant le budget) ne porte rien.
 
 ### Les refus du relais
 
@@ -302,6 +304,7 @@ interactive ou un `CLAUDE_PID` inconnu, et (code 2) une passation qui ne nomme a
 | `CLAUDE_HANDOFF_TERMINAL` | le terminal par défaut du bureau | commande de terminal (`ghostty -e`, `gnome-terminal --`, `wt.exe` sous Windows) où ouvrir `claude attach <id>` ; sans elle, le terminal par défaut du bureau par `xdg-terminal-exec` (spécification freedesktop) quand il est installé, aucune fenêtre sinon (Windows, macOS) ; `off`, `0`, `false`, `no` ou vide : aucune fenêtre |
 | `CLAUDE_HANDOFF_RETRY_MINUTES` | aucune | minutes (1 à 1440) pendant lesquelles une copie détachée du relais réessaie après un refus en code 6, avec un recul de 30 s doublé jusqu'à 300 s ; absente ou vide, aucun nouvel essai ; une autre valeur est signalée telle quelle et ignorée (voir [Le nouvel essai d'un relais refusé](#le-nouvel-essai-dun-relais-refusé-code-6)) |
 | `CLAUDE_HANDOFF_CLOSE_DRY_RUN` | aucune | affiche le lancement et la fermeture sans rien lancer, compteur et passation intacts ; `0`, `false`, `no`, `off` ou vide le laissent coupé |
+| `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` | 600000 (Claude Code) | variable de Claude Code, que la passation ne lit pas : `dispatch.py tick` la pose à 7200000 sur chaque passage de `dispatch-command`, par-dessus la valeur héritée (voir [L'attente du travail de fond](usine-autonome.md#la-revendication-le-lancement-et-la-relance-ticket-8-partie-b2)) |
 
 ### Sous Windows
 

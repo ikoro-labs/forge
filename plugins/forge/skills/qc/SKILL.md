@@ -73,6 +73,54 @@ Une seule chose de `forge:qc-gate` reste due en une passe : le rejeu des sondes 
 4), qui est un mode (`MODE: probes`) et non le tableau. Une phrase prouvée fausse en est le cas
 habituel, et une PR de prose en rend souvent une.
 
+## Budget de la PR
+
+Une PR dépense au plus les jetons de la clé protégée `pr-token-budget`. `ticket_budget.py` les lit dans les journaux
+que Claude Code écrit pour ses agents, sous le dossier de configuration du poste : entrée, écriture de cache et sortie,
+chaque réponse une fois. La lecture de cache ne compte pas, ni la session principale.
+
+**Inscrire.** Chaque agent lancé pour la PR s'inscrit dès que son identifiant est connu (l'`agentId` rendu au
+lancement, ou le `<task-id>` de sa notification) : `forge:qc-gate` (rejeu des sondes compris), `forge:qc-conf`, le
+coder qui l'a ouverte, chaque correction et chaque remise à jour, les coders lancés pour la même partie avant son
+ouverture, et un décideur consulté sur elle. Le registre est celui du passage (`/forge:feature-build`) ; lancé seul,
+un fichier hors du dépôt que tu gardes toute la session.
+
+```
+uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/scripts/ticket_budget.py" pr-ajouter <registre> --pr '#m' --role <rôle> --agent <id>
+```
+
+**Contrôler**, avant chaque lancement ou reprise d'un agent pour la PR (les étapes 2, 3, 4 et la correction de
+l'étape 7), les agents précédents inscrits :
+
+```
+uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/scripts/ticket_budget.py" pr-controle <registre> <projet> --pr '#m'
+```
+
+- Code 0 : lance. Sortie « sans objet (clé `pr-token-budget` absente) » : aucun plafond, dis-le dans `REX`. Sortie
+  « aucun agent inscrit » : rien n'est mesuré ; c'est attendu avant le premier agent que tu connais, dis-le dans `REX`.
+  Une ligne `NOTE` (réponses partielles, lignes illisibles) dit que la somme réelle peut être plus haute : reporte-la
+  dans `REX`.
+- Code 1 (`BUDGET-PR depasse`) : l'arrêt sur budget, ci-dessous.
+- Code 2 : appel, clé ou registre illisible : pose `needs-your-attention` avec le message, libère le tour
+  (`release-review <projet>`), arrête-toi.
+- Code 3 (`BUDGET-PR illisible`) : un agent inscrit n'a pas de journal lisible sur ce poste (un relais venu d'un autre
+  poste, un journal effacé), la somme est inconnue et ne vaut pas zéro. Aucun agent ne part : pose
+  `needs-your-attention` avec la sortie, libère le tour, arrête-toi.
+
+**L'arrêt sur budget.** La somme dépasse la clé : la PR reste ouverte, aucun nouvel agent ne part pour elle, ni
+aucune nouvelle partie du ticket ; ceux en vol finissent, et un ACCEPT se fusionne (étape 8, ses arrêts compris : la
+fusion ne lance aucun agent). Une étape qui demanderait un agent (rejeu des sondes, correction, remise à jour) ne se
+fait pas. Puis :
+
+1. Pose `needs-your-attention` sur le ticket et sur la PR, avec sur chacun un commentaire dont la première ligne est
+   la ligne `BUDGET-PR depasse` rendue par le script (la somme, le budget). Le commentaire donne ensuite le détail
+   par rôle (lignes `DETAIL`), le dernier verdict, l'étape non lancée et les sorties possibles : finir la PR à la
+   main, la fermer, ou changer la clé (un geste de l'humain).
+2. Libère le tour (`release-review <projet>`).
+3. Tant que l'étiquette est là, aucun passage ne reprend ce ticket et aucun agent ne la retire ; lancé sur une PR qui
+   porte cet arrêt, ce skill ne lance aucun agent, le dit et s'arrête. Depuis `/forge:feature-build`, la file passe au
+   ticket suivant : ce n'est pas un arrêt sur incident.
+
 ## Étapes
 
 1. **Identifier la PR et le tour.** Si tu ne tiens plus le tour (libéré au passage précédent) : prends-le d'abord, par la
@@ -88,6 +136,13 @@ habituel, et une PR de prose en rend souvent une.
 3. **Juger.** Lance l'agent `forge:qc-conf` avec le numéro de PR, le tour, le tableau de
    `forge:qc-gate` recopié tel quel, et aux tours 2 et 3 les bloqueurs du tour précédent. Ne lui impose pas
    d'autre format que le sien.
+
+   **Un juge arrêté par l'horloge.** Un rapport qui s'ouvre par `agent-clock: stopped, no verdict`
+   (`forge:qc-gate`, rejeu des sondes compris, ou `forge:qc-conf`, arrêté par `guard_agent_clock` à la minute
+   d'arrêt de la clé `agent-clock`) n'est ni un tableau ni un verdict : aucun verdict posté, aucun tour de revue
+   consommé, et le script de l'étape 4 ne le lit pas. Relance une fois un agent neuf du même nom, avec la même
+   entrée, après le contrôle du budget de la PR. Second arrêt : pose `needs-your-attention` sur la PR et sur son
+   ticket, avec un commentaire qui nomme le juge arrêté, libère le tour (`release-review <projet>`), arrête-toi.
 4. **Lire le verdict.** Écris-le dans un fichier, puis :
 
    ```
@@ -297,7 +352,8 @@ toi-même quand un point mérite le regard humain, et écris-en la raison dans `
 Retire-la quand la raison écrite dans `Attention` ne tient plus (une revue `FAILED` relancée qui
 aboutit, un écart corrigé), et écris dans `Attention` ce que tu as retiré et pourquoi. Sur une PR
 qui touche un chemin protégé, elle reste jusqu'à la fusion humaine. Sur une PR dont une entrée
-`never-weaken` s'applique, de même.
+`never-weaken` s'applique, de même. Celle d'un arrêt sur budget (commentaire `BUDGET-PR depasse`), aucun
+agent ne la retire.
 
 Retire seulement une étiquette dont un agent a écrit la raison, dans la ligne `Attention` d'un
 `Rapport d'agent` ou dans un commentaire de revue `FAILED`. Tu agis sous le compte de l'humain :

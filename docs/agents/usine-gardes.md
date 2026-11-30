@@ -28,9 +28,11 @@ retirant la ligne. Elle n'agit qu'une fois l'épingle montée à une version qui
 
 Le répartiteur (`dispatch.py tick`), allumé à la demande de l'humain du 2026-11-29 : un seul agent à la fois, une
 relance au plus, chaque agent borné à 20 $ (bornes choisies, pas mesurées ; aucun vrai agent n'a encore été lancé
-ainsi). Il agit tant que `agent-autonomy` est `on` et que `.claude/PAUSED` n'existe pas.
+ainsi). Il agit tant que `agent-autonomy` est `on` et que `.claude/PAUSED` n'existe pas. `--output-format json`
+fait imprimer à chaque lancement son résultat, d'où la trace de sa fin lit le coût (ticket #455) ; seule une
+version qui trace cette fin le lit, et aucun vrai `claude -p` n'a encore été essayé ainsi.
 
-- `dispatch-command` : `claude -p --permission-mode auto --max-budget-usd 20 --name {name} "/forge:feature-build {feature} --ticket {ticket}"`
+- `dispatch-command` : `claude -p --permission-mode auto --max-budget-usd 20 --output-format json --name {name} "/forge:feature-build {feature} --ticket {ticket}"`
 - `dispatch-relaunch-cap` : `1`
 - `agent-slots` : `1`
 
@@ -44,6 +46,15 @@ le choix de ce dépôt, que le ticket ne fixait pas.
 
 - `run-limits` : `2000 | 300`
 - `run-budget` : `4096 | 12 | 2 | 300`
+
+## Horloge d'un sous-agent
+
+`guard_agent_clock` (ticket #424, A5) alerte chaque sous-agent à 20 min et refuse ses outils à partir de
+45 min, commit et push compris ; la session principale n'en a pas. Les deux chiffres sont ceux du ticket.
+La clé n'agit qu'une fois l'épingle montée à une version qui la lit ; avant, la version épinglée signale la
+ligne comme ignorée.
+
+- `agent-clock` : `20 | 45`
 
 ## Plafond de PR par ticket
 
@@ -151,6 +162,10 @@ script de la 1.22.0, ou de la tête de `main` passé à `release.py` par `--essa
 - `ticket-budget`, `owner-gesture`, `never-weaken`, `infra-hosts`, `infra-verify`, `validation-owner`,
   `validation-reviewer`, `pin-bump` : ce dépôt ne les déclare pas ; l'étape qui lit chacune est « sans
   objet (clé `<nom>` absente) », jamais `PASS`.
+- `pr-token-budget` : le chiffre est à l'humain, qui fusionne la clé. Le ticket #424 (A6) vise 1 000 000 de
+  jetons par PR, et la PR #449, comptée comme le contrôle compte sur ses six agents (2026-11-29, journaux d'un
+  poste), en a pris 1 358 226. Sans la clé, `ticket_budget.py pr-controle` rend « sans objet (clé
+  `pr-token-budget` absente) » : aucun plafond.
 - `human-collections` : ce dépôt ne publie aucune page dont l'humain écrit une collection ; `guard_human_data`
   ne refuse rien ici (« sans objet (clé `human-collections` absente) »), et le geste de l'humain qui la
   déclare est décrit dans `docs/usine-autonome.md`.

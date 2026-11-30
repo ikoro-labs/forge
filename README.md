@@ -80,6 +80,7 @@ ne fusionne une PR rouge, ou ne sort de son rôle.
 | `guard_cases` | une PR de feature s'ouvre sur des cas de validation acceptés (`AGREED:`) ; un verdict ne bloque que sur ces cas gelés, une règle du socle ou une régression |
 | `guard_coder_model` | un `forge:coder` (ou `coder`) lancé par `Agent`, `Task` ou un `Workflow` tourne sur `sonnet`, sur `opus` avec la ligne `ESCALATION: #<PR> round 3`, sur `haiku` avec la ligne `MODE: sync`, jamais sur un autre modèle ; un `effort` donné vaut `high` ; des options qu'il ne lit pas sont refusées |
 | `guard_pause` | tant que `.claude/PAUSED` existe, aucun agent n'est lancé |
+| `guard_agent_clock` | avec la clé `agent-clock` (`<alerte> \| <arrêt>` en minutes, lue sur `origin/main`), chaque sous-agent est alerté une fois, puis tous ses outils sont refusés, commit et push compris, sauf `SubagentHandback` et `SendMessage` ; la session principale n'a pas d'horloge ; sans la clé, « sans objet » ([détail](docs/installation.md#lhorloge-dun-sous-agent--la-clé-agent-clock)) |
 | `guard_human_data` | avec la clé `human-collections` (une ligne `<adresse de l'artefact> \| <collection>`, lue sur `origin/main`), aucun agent n'écrit (`set`, `update`, `str_replace`, `delete`, `batch`) dans une collection, ni sous elle, que l'humain seul remplit, depuis sa page ; sans la clé, « sans objet » ([détail](docs/usine-autonome.md)) |
 | `guard_completion` | une question de l'humain sur l'avancement d'une feature ou du projet reçoit le tableau de `scripts/completion.py` : fermés sur le budget, % des tickets publiés avec son dénominateur, ouverts, hors compte, reste, PR fusionnées sur le budget en PR (`feature-tickets` fois 3), date et source par ligne, sans total ; il laisse passer en cas d'erreur (transcript absent ou illisible) ([détail](docs/installation.md#le-tableau-de-complétion)) |
 | `question_stop` | une session qui pose `ready-for-human` ou `needs-info` sur un ticket ou une PR puis finit son tour est retenue jusqu'au délai de la clé `question-default-delay`, puis l'arrêt est bloqué avec la consigne : le décideur (`forge:staff-engineer` ou `forge:product-owner`), puis `question_delay.py route --apply` ; un geste réservé reçoit un rappel et l'arrêt suivant passe ; il laisse passer une question déjà rappelée, un sous-agent, un agent du répartiteur (clé `ignored-session`), une session dont une tâche de fond tourne, le neuvième arrêt d'un passage (plafond absolu de 8 blocages du hook, sans remise à zéro par un appel d'outil) et toute erreur : il n'est pas un garde et échoue ouvert ([détail](docs/usine-autonome.md#la-question-dune-session-longue-ticket-5)) |
@@ -125,7 +126,7 @@ passes, what is out of reach and what was tried:
      "enabledPlugins": { "forge@ikoro-labs": true },
      "extraKnownMarketplaces": {
        "ikoro-labs": {
-         "source": { "source": "github", "repo": "ikoro-labs/forge", "ref": "forge--v1.27.0" }
+         "source": { "source": "github", "repo": "ikoro-labs/forge", "ref": "forge--v1.28.0" }
        }
      }
    }
@@ -135,7 +136,7 @@ passes, what is out of reach and what was tried:
 3. Installer, une fois par poste, depuis la racine du projet :
 
    ```sh
-   claude plugin marketplace add ikoro-labs/forge@forge--v1.27.0 --scope project
+   claude plugin marketplace add ikoro-labs/forge@forge--v1.28.0 --scope project
    claude plugin install forge@ikoro-labs --scope project
    ```
 
@@ -192,7 +193,7 @@ du front matter qu'un agent de plugin ignore : le détail est dans
 | [`docs/installation.md`](docs/installation.md) | l'installation pas à pas, les montées de version, les gestes humains, les limites connues |
 | [`docs/sessions.md`](docs/sessions.md) | une session par dépôt, la passation drainée, les variables et les codes du relais |
 | [`docs/usine-autonome.md`](docs/usine-autonome.md) | la feature F-0003 telle qu'elle entre ticket par ticket : les clés nouvelles de `usine.md` (`ignored-session`, `human-collections`), les gestes de l'humain, le garde des collections de l'humain |
-| [`docs/modeles-et-jetons.md`](docs/modeles-et-jetons.md) | le modèle et l'effort de chaque rôle, un autre fournisseur, l'audit des jetons, les sorties raccourcies |
+| [`docs/modeles-et-jetons.md`](docs/modeles-et-jetons.md) | le modèle et l'effort de chaque rôle, un autre fournisseur, l'audit des jetons, les budgets de jetons par ticket et par PR, les sorties raccourcies |
 | [`docs/indicateurs-de-service.md`](docs/indicateurs-de-service.md) | les indicateurs de service de l'usine (SLI), calculés sans modèle (revue de bout en bout comprise : écarts, délai, couverture de la matrice, retours), et leurs objectifs (SLO) avec leur budget d'erreur et les actions quand il est épuisé |
 | [`docs/jeu-de-reference.md`](docs/jeu-de-reference.md) | le jeu de référence du juge `forge:qc-conf` (`plugins/forge/evals/`) : les onze revues rejouées, les neuf cas piégés, les trois mesures `judge-recall`, `false-accept` et `false-reject`, le lancement à la main sous un plafond de coût |
 | [`docs/gravite-et-sla.md`](docs/gravite-et-sla.md) | les classes de gravité (`sev1` à `sev3`), les engagements de délai de la clé `sla`, l'étiquette de vitesse de la clé `speed-label` et la file de `forge:feature-build` |

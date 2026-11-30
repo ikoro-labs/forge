@@ -152,9 +152,25 @@ passage (étape 4). Par défaut : 5 tickets, 3 coders, 6 heures et 3 000 000 jet
    `ready-for-human` et `needs-info`, et rend `ready-for-agent` à un ticket (pas à une PR) ; relance ensuite un `forge:coder` sur le ticket avec ce bloc,
    comme pour un `DECIDED` de l'étape 2. `remind-human` (`RESERVED`, `DOMAIN`, `TECHNICAL`, une
    décision sans source ou irréversible) : il poste le rappel et pose `needs-your-attention`, la
-   décision reste à l'humain, et tu ne la prends ni ne la contournes. Une ligne `NON DATEE` n'est pas
+   décision reste à l'humain, et tu ne la prends ni ne la contournes. Une ligne `ECHUE:` d'un ticket ou
+   d'une PR arrêté sur le budget d'une PR (commentaire `BUDGET-PR depasse`, étape 4), ou d'un ticket signalé
+   inactif par le répartiteur (commentaire `forge-dispatch: no activity`) ou de l'issue qui porte l'alerte
+   d'usage (commentaire `forge (usage_alert):`), ne va à aucun décideur
+   et ne relance aucun coder : l'arrêt est à l'humain, nomme-le dans le compte rendu. Une ligne `NON DATEE` n'est pas
    traitée : nomme-la dans le compte rendu. Chaque décision par défaut et chaque rappel relance le
    délai de la question. Aucune question n'arrête le passage.
+
+10. **L'usage de la semaine.** Au début du passage et après chaque fusion (étape 3), lance
+
+   ```
+   uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/scripts/usage_alert.py" <projet> <suivi>
+   ```
+
+   Il lit l'usage hebdomadaire du compte (`claude -p /usage`, 20 s au plus) et le compare à la clé
+   `weekly-usage-alert`. Au seuil, il pose `needs-your-attention` et un commentaire sur l'issue de suivi, une
+   fois par semaine. Il n'arrête rien, quel que soit son code : 0 sous le seuil, 1 seuil atteint, 2 clé ou appel
+   illisible, 3 usage non lu. Sa ligne entre au compte rendu (étape 6), « sans objet (clé `weekly-usage-alert`
+   absente) » et `Weekly usage unread` compris.
 
 ## 1. L'état des tickets
 
@@ -163,6 +179,11 @@ Les sous-issues de l'issue de suivi, dans leur ordre :
 les assignés, `issue_dependencies_summary.blocked_by` (bloqueurs ouverts) et une PR ouverte qui le
 cite (`gh pr list --state open --search "<n> in:body"`, puis vérifie `Closes #<n>` ou `Refs #<n>`
 dans le corps).
+
+Un ticket arrêté sur le budget d'une PR (étape 4) porte `needs-your-attention`, et lui ou sa PR un commentaire
+dont la première ligne commence par `BUDGET-PR depasse` : aucun passage ne le reprend tant qu'il porte
+l'étiquette (ni revue, ni reprise, ni nouveau coder), et aucun agent ne retire celle-ci. Nomme-le dans le compte
+rendu.
 
 Dans cet ordre de priorité :
 
@@ -216,6 +237,29 @@ Avant chaque lancement encore, relance la commande `due` de l'étape 0.9 :
 Un délai court (`10 min`) échoit entre deux coders, que la seule lecture du début du passage ne verrait
 pas ; traite chaque ligne `ECHUE:` comme à l'étape 0.9, puis lance. Sans la clé, « sans objet » : rien
 à faire, dis-le une fois dans le compte rendu.
+
+**La durée de la part**, avant la prise du ticket (un agent épinglé, dont le ticket est déjà pris : avant
+le lancement) et avant chaque `forge:coder` qui livre une partie, jamais pour une remise à jour ni une
+correction. Écris le corps du ticket dans un fichier, puis :
+
+```
+uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/scripts/ticket_budget.py" duree <projet> <corps> [--partie k]
+```
+
+`--partie k` dès que le ticket est coupé, `k` étant la partie que le coder livrera.
+
+- Code 0 : continue. Sortie « sans objet (clé `part-duration-max` absente) » : aucun seuil, dis-le dans
+  le compte rendu avec le nom de la clé.
+- Code 1 (`DUREE depassee`) : aucun coder ne part sur cette estimation. Coupe en parties du même ticket,
+  aucun ticket nouveau : écris dans son corps (`gh issue edit <n> --body-file`), pour chaque partie, ses
+  points entiers et sa ligne `Durée estimée (partie k) : <n> min`, au plus à la clé, dans les PR que la
+  clé `ticket-pr-cap` admet, puis relance la commande avec `--partie`. Aucune coupe ne tient ainsi :
+  aucun coder ne part, et le ticket se traite comme un `BLOCKED` du plafond de PR (plus bas).
+- Code 3 (`DUREE absente`) : estime la partie à partir du ticket et des fichiers qu'il nomme, écris sa
+  ligne dans le corps, puis relance la commande.
+- Code 2 : lis le message. Une ligne `Durée estimée` illisible ou répétée se corrige dans le corps ; une
+  clé, un fichier ou un appel illisible : arrête-toi et rends le message.
+
 Alors :
 
 1. `gh issue edit <n> --add-assignee @me --add-label agent-claimed` : le ticket est pris, et
@@ -233,12 +277,13 @@ Alors :
    corps a changé après l'ouverture de la PR. Une liste fausse se corrige par une partie suivante
    du ticket (`Refs #n`), ouverte après la correction, ou par le login de la clé
    `validation-owner`. Le tour 0 ne compte pas comme un REJECT. Ses jetons comptent dans le budget
-   du ticket (clé `ticket-budget`, rôles `tour-0-<agent>`), comme ceux de la PR : forge n'a pas de
-   clé de budget par PR. Coût : un appel par lecteur, sur le seul ticket et les fichiers qu'il
-   nomme, sans diff ni rejeu ; il n'est pas encore mesuré.
+   du ticket (clé `ticket-budget`, rôles `tour-0-<agent>`), pas dans celui d'une PR (clé
+   `pr-token-budget`) : il lit le ticket avant toute PR. Coût : un appel par lecteur, sur le seul
+   ticket et les fichiers qu'il nomme, sans diff ni rejeu ; il n'est pas encore mesuré.
 3. Lance l'agent `forge:coder` (outil Agent, `subagent_type: "forge:coder"`,
-   `isolation: worktree`, `run_in_background: true`) avec : le ticket, la feature, la base, et pour
-   une seconde partie les points de la première. Tous partent du même `origin/<base>`. Le coder
+   `isolation: worktree`, `run_in_background: true`) avec : le ticket, la feature, la base, pour un
+   ticket coupé la partie à livrer et ses points, et pour une partie suivante les points déjà livrés.
+   Tous partent du même `origin/<base>`. Le coder
    lit d'abord les cas du ticket : s'il en manque un, il rend `RESULT: BLOCKED` avec ce cas, que
    tu ajoutes au corps avant de le relancer, jamais après l'ouverture de sa PR. Écris aussi le
    plafond dans son brief, quand la clé `ticket-pr-cap` est déclarée : au plus la valeur de la clé `ticket-pr-cap`
@@ -266,7 +311,8 @@ uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/scripts/parse_output.p
 Code 1 : la sortie n'a pas la forme du contrat. Reprends le coder une fois (`SendMessage`) avec la
 phrase que le script a rendue ; un second échec se traite comme `RESULT: FAILED`. Code 0 :
 
-- `RESULT: PR` : relis le corps de la PR et chaque ligne, test ou sortie qu'il affirme, à la tête de sa
+- `RESULT: PR` : inscris sous la PR ce coder et ceux lancés avant lui pour la même partie (étape 4,
+  « Le budget d'une PR »). Puis relis le corps de la PR et chaque ligne, test ou sortie qu'il affirme, à la tête de sa
   branche (`git show origin/<branche>:<chemin>`). Une affirmation que la tête ne tient pas renvoie le
   coder une fois (`SendMessage`) avec la phrase fausse ; ensuite, la PR entre dans la file de revue.
   Avant la revue, pose-lui les étiquettes de ses zones, lues sur ses fichiers réels et non sur le ticket :
@@ -348,7 +394,17 @@ phrase que le script a rendue ; un second échec se traite comme `RESULT: FAILED
   question revient, commente le ticket, pose `needs-info`, retire `ready-for-agent`,
   `agent-claimed` et l'assignation, et continue. Aucune question n'arrête le passage.
 - `RESULT: FAILED` : commente le ticket avec la commande et sa sortie, retire `agent-claimed` et
-  l'assignation. **Arrêt sur incident.**
+  l'assignation. **Arrêt sur incident.** `COMMAND: agent-clock` fait exception, ci-dessous.
+- `RESULT: FAILED` avec `COMMAND: agent-clock` : `guard_agent_clock` a arrêté le coder à la minute d'arrêt de
+  la clé `agent-clock`. Ce n'est pas un incident, ni ici ni à l'étape 3. Premier arrêt d'une partie : après les
+  contrôles d'avant lancement, lance un `forge:coder` neuf sur la même partie, qui repart de la branche poussée
+  (la consigne de « La reprise », dans la section de l'agent épinglé ; sans branche poussée, de la base) et reprend la même PR en
+  mode sync ou correction. Le worktree modifié de l'agent arrêté reste, tu n'y touches pas. Second arrêt sur la
+  même partie : commente le ticket (ce qui est poussé et ce qui reste, lus du `STATE`), pose
+  `needs-your-attention` sur le ticket et sur sa PR quand elle existe, retire `agent-claimed` et l'assignation,
+  libère le verrou du ticket
+  (`uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/hooks/agent_lock.py" release . <n>`, code 1 quand
+  la session n'en tient pas) ; le ticket quitte la file de ce passage et tu passes au ticket suivant.
 
 ## 3. Relire et fusionner, une PR à la fois
 
@@ -360,8 +416,9 @@ Jamais deux `/forge:qc` en même temps : la fusion est sérielle. Prends la prem
    - Non : lance un `forge:coder` en **mode sync** (au premier plan, `isolation: worktree`) avec la
      PR, le ticket et la base, `model: haiku` et la ligne `MODE: sync`. Lis sa sortie comme à
      l'étape 2. `RESULT: PR` : étape 3.2. `RESULT: BLOCKED` avec `QUESTION: conflict in ...` :
-     relance-le une fois sans `model` ni la ligne, sur Sonnet. Un autre `BLOCKED`, ou `FAILED` :
-     commente la PR, pose `needs-your-attention`, **arrêt sur incident**.
+     relance-le une fois sans `model` ni la ligne, sur Sonnet. Un autre `BLOCKED`, ou
+     `FAILED` hors `COMMAND: agent-clock` (étape 2) : commente la PR, pose `needs-your-attention`,
+     **arrêt sur incident**.
 
    Une PR se remet à jour avant sa revue, jamais après son verdict : `forge:qc-gate` doit mesurer
    la tête qui fusionnera.
@@ -376,13 +433,13 @@ Jamais deux `/forge:qc` en même temps : la fusion est sérielle. Prends la prem
    `SendMessage`, s'il est encore joignable. Après le REJECT du tour 2, la correction jugée au
    tour 3 part sur un coder neuf, `model: opus` et la ligne `ESCALATION: #<PR> round 3`.
    Lis sa sortie comme à l'étape 2 ; `BLOCKED` ou
-   `FAILED` : **arrêt sur incident**. Tu ne corriges rien toi-même. Puis `/forge:qc` reprend au
-   tour suivant.
+   `FAILED` hors `COMMAND: agent-clock` (étape 2) : **arrêt sur incident**. Tu ne corriges rien toi-même. Puis
+   `/forge:qc` reprend au tour suivant.
 
    **CI rouge** (`ci_wait.py`, code 1) : ni verdict ni tour de revue consommé. La correction revient de la même
    façon à un `forge:coder` en mode correction, avec la PR, le ticket, la base et les noms des checks rouges à la
-   place du verdict ; `BLOCKED` ou `FAILED` : **arrêt sur incident**. Puis `/forge:qc` reprend sur la nouvelle
-   tête. Au troisième rouge d'un même check, ou sur un code 2 ou 3 : `needs-your-attention`, la PR sort de la
+   place du verdict ; `BLOCKED` ou `FAILED` hors `COMMAND: agent-clock` (étape 2) : **arrêt sur incident**. Puis
+   `/forge:qc` reprend sur la nouvelle tête. Au troisième rouge d'un même check, ou sur un code 2 ou 3 : `needs-your-attention`, la PR sort de la
    file, et ce n'est pas un arrêt sur incident : le passage continue.
 
 Après `/forge:qc` :
@@ -396,12 +453,13 @@ Après `/forge:qc` :
   incident »), qui passe avant le compte rendu.
 - **Stopped in round 3** (`needs-your-attention`, PR open): the ticket leaves the queue of this
   pass; the human decides, and only their grant (`GRANTED:`) opens a round 4.
-- **`needs-your-attention` sans fusion**, ou fusion refusée, hors l'arrêt de la CI de l'étape 3 :
-  **arrêt sur incident**.
+- **`needs-your-attention` sans fusion**, ou fusion refusée, hors l'arrêt de la CI de l'étape 3, les
+  arrêts sur budget d'une PR (étape 4) et l'arrêt de l'horloge d'un juge après sa relance (la PR sort de la
+  file, le passage continue) : **arrêt sur incident**.
 - **Après chaque fusion**, relance
   `uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/scripts/question_delay.py" due <projet>`
   (l'étape 0.9) et traite chaque ligne `ECHUE:` comme là : la revue et la fusion ont pris du temps, et une question a pu
-  passer le délai pendant ce temps.
+  passer le délai pendant ce temps. Relance aussi `usage_alert.py` (étape 0.10).
 
 Une fusion déplace la base : les autres PR de la file passeront par 3.1. Elle peut aussi débloquer
 des tickets : passe par l'étape 3 bis (la revue de bout en bout), relis l'étape 1, puis retourne à
@@ -511,6 +569,17 @@ en vol vont jusqu'à leur sortie, que tu traites comme à l'étape 2.
   `jetons_agents`, les lignes de `ticket_budget.py passation <registre>`. Un relais qui reprend le
   passage charge ces lignes (`ticket_budget.py reprendre <registre> <passation>`) avant son premier
   contrôle, et ne repart pas de zéro.
+- **Le budget d'une PR** (clé `pr-token-budget`). Les agents d'une PR s'inscrivent aussi sous elle, dans le même
+  registre, par `ticket_budget.py pr-ajouter <registre> --pr '#m' --role <rôle> --agent <id>` : dès que la PR
+  existe, les coders de sa partie (étape 2), puis chaque agent à son lancement. Avant chaque lancement ou reprise
+  d'un agent pour une PR ouverte (remise à jour, correction, `forge:qc`, renvoi du coder, décideur), après le
+  contrôle du ticket, lance `ticket_budget.py pr-controle <registre> <projet> --pr '#m'`. Les commandes entières,
+  les codes et l'arrêt sont ceux de `/forge:qc`, section **Budget de la PR**. Sur un dépassement (`BUDGET-PR depasse`),
+  la PR reste ouverte, aucun nouvel agent ne part pour ce ticket et aucune nouvelle partie, ceux en vol finissent, un
+  ACCEPT se fusionne, tu poses `needs-your-attention` sur le ticket et sur la PR avec le commentaire que la section
+  décrit, puis tu passes au ticket suivant : ce n'est pas un arrêt sur incident. La passation porte aussi les
+  inscriptions (lignes `PR #m rôle id` de `passation`), que `reprendre` recharge ; les journaux, eux, restent sur le
+  poste qui les a écrits.
 - **Plafond atteint** : `--max` tickets lancés, la durée depuis l'heure de départ, ou les jetons
   d'agents. Ces jetons sont la somme des `subagent_tokens` que rend le bloc `<usage>` de chaque
   agent du passage, coders et agents de `/forge:qc` compris ; les tiens ne se lisent pas. Vérifie
@@ -575,7 +644,8 @@ Puis, pour chaque incident du passage, la revue que `forge:incident` a écrite (
 de correctif), ou « sans objet (clé `incident-dir` absente) » ; la durée du passage et ses jetons
 d'agents, qui calibrent les plafonds ; la **raison de l'arrêt**, en une ligne (plafond atteint et lequel, pause, reprise épuisée, remise à jour
 impossible, acceptation attendue, tickets humains restants) ; les questions passées à l'arbitre de
-domaine et les tickets `ready-for-human` ou `needs-info` ; chaque clé de `docs/agents/usine.md`
+domaine et les tickets `ready-for-human` ou `needs-info` ; la dernière ligne d'usage de la semaine
+(étape 0.10), `Weekly usage unread` compris ; chaque clé de `docs/agents/usine.md`
 trouvée absente ; les actions actives du budget d'erreur et les tickets qui attendent sous un gel ;
 et **ce que le décideur doit faire**, jamais répondre à une question : faire un
 geste qu'aucun agent ne peut faire sur un ticket `ready-for-human` en le nommant, taper
@@ -607,6 +677,8 @@ sortie pourquoi, quand :
 
 - le ticket est fermé ;
 - il a un bloqueur ouvert (`issue_dependencies_summary.blocked_by`, comme à l'étape 1) ;
+- il est arrêté sur le budget d'une PR (`needs-your-attention` et un commentaire `BUDGET-PR depasse`, sur lui
+  ou sur sa PR, étape 1) ;
 - il ne porte ni `ready-for-agent` ni `agent-claimed` : il n'est ni prêt ni revendiqué pour ce lancement ;
 - `check` sort en 1 : le ticket n'a pas de verrou, ou le verrou est mort, illisible ou tenu par un autre
   processus que ta session. Sans verrou, tu ne reprends pas l'étape 0.5 d'une session longue : tu n'es pas la
@@ -666,6 +738,6 @@ contrat, un schéma ou une règle du `CLAUDE.md`) ne part pas à `forge:staff-en
    `needs-your-attention`, puis arrête-toi.
 
 **L'arrêt.** Quand la PR est fusionnée, ou que son verdict est posté (un `ACCEPT` sur un chemin protégé qui
-attend l'humain, l'arrêt du tour 3, `needs-your-attention`), ou sur l'arrêt de la CI de l'étape 3, ou sur un arrêt sur incident, tu rends compte en
+attend l'humain, l'arrêt du tour 3, `needs-your-attention`), ou sur l'arrêt de la CI de l'étape 3, ou sur un second arrêt de l'horloge (coder ou juge), ou sur un arrêt sur incident, tu rends compte en
 une ligne du tableau de l'étape 6 et tu t'arrêtes : tu ne lances aucun autre ticket, ni la revue de bout en
 bout (étapes 3 bis et 5), que mène la session de la feature sans `--ticket`.

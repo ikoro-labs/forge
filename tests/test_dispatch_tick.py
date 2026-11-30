@@ -21,6 +21,7 @@ from pathlib import Path
 from unittest import mock
 
 import support  # noqa: F401  (puts the plugin's hooks and scripts on the import path)
+from dispatch import Run
 from dispatch import main as dispatch_main
 from factory_slo import main as factory_slo_main
 from handoff_header import process_start
@@ -104,7 +105,7 @@ class Launch:
         self.pid, self.fail = pid or os.getpid(), fail
         self.calls: list[tuple[list[str], Path, dict[str, str]]] = []
 
-    def __call__(self, argv: list[str], cwd: Path, env: Mapping[str, str]) -> int:
+    def __call__(self, argv: list[str], cwd: Path, env: Mapping[str, str], run: Run | None = None) -> int:
         self.calls.append((argv, cwd, dict(env)))
         if self.fail:
             raise self.fail

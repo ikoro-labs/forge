@@ -19,9 +19,10 @@ relatifs à la racine du dépôt.
 
 ## Clés protégées : `docs/agents/usine-gardes.md`
 
-Trente et une clés bornent les pouvoirs de l'agent : `agent-autonomy`, `agent-token-command`, `agent-login`, `protected-path`,
+Trente-trois clés bornent les pouvoirs de l'agent : `agent-autonomy`, `agent-clock`, `agent-token-command`, `agent-login`, `protected-path`,
 `gh-api-allow`, `owner-gesture`, `never-weaken`, `infra-hosts`, `infra-verify`, `pr-cap-raiser`,
-`ticket-pr-cap`, `ticket-pr-cap-since`, `ticket-pr-cap-exempt`, `ticket-pr-cap-small`, `ticket-budget`, `run-limits`,
+`ticket-pr-cap`, `ticket-pr-cap-since`, `ticket-pr-cap-exempt`, `ticket-pr-cap-small`, `ticket-budget`, `pr-token-budget`,
+`run-limits`,
 `e2e-run-limits`, `run-budget`,
 `budget-action`, `slo`, `accepting-human`, `validation-owner`, `validation-reviewer`, `pin-bump`,
 `readonly-agent`, `readonly-command`, `human-collections`, `merge-grant`, `dispatch-command`,
@@ -120,7 +121,11 @@ un entier supérieur à 0, sur une ligne. `dispatch.py tick` lit `dispatch-comma
 pour chaque ticket qu'il revendique ou relance. Il lit aussi `dispatch-relaunch-cap`, qui borne les relances d'un
 ticket : au plafond, le ticket reçoit `needs-your-attention`. Une clé absente rend « sans objet (clé `<nom>`
 absente) », sans valeur par défaut : sans `dispatch-relaunch-cap`, un agent mort n'est pas relancé et son ticket
-reçoit `needs-your-attention`. Une ligne répétée, vide ou illisible fait sortir le tick en code 2.
+reçoit `needs-your-attention`. Une ligne répétée, vide ou illisible fait sortir le tick en code 2. Chaque passage de
+`dispatch-command` reçoit `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=7200000` (2 h d'attente inactive du travail de fond
+après le dernier tour de `claude -p`) et laisse à sa fin une ligne `end` dans la trace du répartiteur (ticket, essai,
+code de sortie, secondes) ; le coût en USD et le genre du résultat ne s'y ajoutent que si la commande porte
+`--output-format json`.
 
 - `dispatch-command` : `<gabarit de la commande de lancement, avec {feature}, {ticket} et {name}>`
 - `dispatch-relaunch-cap` : `<nombre de relances par ticket, un entier>`
@@ -213,6 +218,18 @@ lignes de la 1.25.0 (voir le `CHANGELOG.md`). La clé ne borne aucun pouvoir de 
 `usine.md`.
 
 - `ticket-size-max` : `<1000>`
+
+La durée au-delà de laquelle la part d'un ticket est coupée avant son lancement, en minutes du passage de
+`forge:coder`, un nombre entier au-dessus de 0 sur une seule ligne. `/forge:feature-design` écrit l'estimation de
+chaque ticket, et de chaque partie d'un ticket coupé, sur une ligne `Durée estimée : <n> min` ou
+`Durée estimée (partie k) : <n> min` ; `/forge:feature-build` la compare à la clé
+(`ticket_budget.py duree`) avant la prise du ticket. Une part estimée au-dessus est coupée en parties du même
+ticket (`Refs #n`), jamais en tickets nouveaux ; une part égale au seuil part. La durée est une estimation :
+rien ne mesure ici la durée réelle. Sans la clé `part-duration-max`, « sans objet (clé `part-duration-max`
+absente) » : aucune ligne n'est exigée, aucune part n'est coupée pour sa durée, et aucune valeur par défaut
+n'est devinée. La clé ne borne aucun pouvoir de l'agent : elle est libre, dans `usine.md`.
+
+- `part-duration-max` : `<20>`
 
 Les zones du projet, une zone par ligne : `/forge:feature-design` pose sur chaque ticket publié une étiquette
 `zone:<zone>` par zone qu'il touche, prise dans cette liste. Une zone hors de la liste est refusée, et
@@ -587,6 +604,18 @@ nombre entier fait échouer le contrôle.
 
 - `ticket-budget` : `<300000>`
 
+Le plafond de jetons d'agents par PR, un nombre entier au-dessus de 0 sur une seule ligne. `forge:feature-build`
+et `forge:qc` inscrivent chaque agent lancé pour une PR et, avant chaque lancement,
+`ticket_budget.py pr-controle` somme dans les journaux de ces agents l'entrée, l'écriture de cache et la sortie ;
+la lecture de cache ne compte pas. Quand la somme dépasse ce nombre, plus aucun agent ne part pour la PR ni
+aucune partie de son ticket, la PR reste ouverte, un ACCEPT se fusionne, et le ticket et la PR reçoivent
+`needs-your-attention` ; une somme égale au plafond lance encore. Un agent inscrit dont le journal n'est pas
+lisible sur le poste arrête aussi les lancements. Sans la clé, « sans objet (clé `pr-token-budget` absente) » :
+aucun plafond, aucune valeur par défaut. Une valeur qui n'est pas un nombre entier au-dessus de 0, ou une clé
+répétée, fait échouer le contrôle.
+
+- `pr-token-budget` : `<1000000>`
+
 Le plafond de PR par ticket, un nombre entier au-dessus de 0 sur une seule ligne : `6` tant que les tickets
 ne sont pas dimensionnés à la découpe (ceux publiés avant que `forge:feature-design` en estime la taille),
 `3` une fois qu'ils le sont. Une PR dont le corps cite
@@ -700,6 +729,25 @@ sert pour sa période. Sans la clé, « sans objet (clé `dispatch-tick` absente
 code 0, et le projet garde la session longue. Une ligne répétée ou un délai illisible le fait sortir en code 2.
 
 - `dispatch-tick` : `<5 min>`
+
+La durée sans activité au bout de laquelle le tick signale un ticket revendiqué qu'il ne reprend pas (agent
+vivant, verrou illisible, ou aucun verrou et un assigné qui n'est pas `agent-login`) : un nombre au-dessus de 0
+suivi de `min`, `h` ou `j`, sur une ligne. L'activité est la dernière mise à jour, sur GitHub, du ticket ou d'une
+PR qui le cite : une poussée sur une branche sans PR ne compte pas. Le tick poste un commentaire et pose
+`needs-your-attention`, sans rien arrêter. Sans la clé `project-idle-max`, « sans objet (clé `project-idle-max`
+absente) » : aucun ticket n'est signalé. Une ligne répétée ou un délai illisible fait sortir le tick en code 2,
+après ses lancements.
+
+- `project-idle-max` : `<30 min>`
+
+Le seuil d'usage hebdomadaire du compte, un entier de 1 à 100 (un pourcentage), sur une ligne.
+`scripts/usage_alert.py <projet> <issue de suivi>`, que `forge:feature-build` lance au début du passage et après
+chaque fusion, lit la ligne « tous les modèles » de la semaine que `claude -p /usage` imprime, sans appel de
+modèle. Au seuil, il pose `needs-your-attention` et un commentaire sur l'issue de suivi, une fois par semaine, et
+ne bloque rien. Sans la clé `weekly-usage-alert`, « sans objet (clé `weekly-usage-alert` absente) » : l'usage
+n'est pas lu, aucun seuil n'est deviné.
+
+- `weekly-usage-alert` : `<80>`
 
 Les sessions voisines à consulter avant de proposer un levier (une amélioration, une optimisation, une
 suite), une par ligne. `guard_ticket_budget` refuse un ticket dont le corps porte une ligne `Lever:` sans
@@ -1075,6 +1123,18 @@ d'une autre commande (`; echo fini`), une suite en échec sort à 0 et se raccou
 aucune sortie n'est raccourcie. Une par ligne.
 
 - `trimmed-command` : `<uv run pytest>`
+
+L'horloge d'un sous-agent (`guard_agent_clock.py`, au `SubagentStart` et avant chaque outil) : les minutes
+de l'alerte et celles de l'arrêt, une seule ligne, deux nombres entiers, le premier au-dessus de 0 et sous
+le second. Chaque sous-agent a la sienne, relancée à chaque `SubagentStart`, sinon partie à son premier
+appel d'outil ; la session principale n'en a pas. À l'alerte, l'agent reçoit une fois un message dans le
+contexte de son appel ; à partir de l'arrêt, tous ses appels sont refusés, commit et push compris, sauf
+`SubagentHandback` et `SendMessage`, et son worktree reste tel quel. La clé est lue sur `origin/main`. Sans
+elle, « sans objet (clé `agent-clock` absente) » : aucune horloge, aucune valeur par défaut. Une valeur
+d'une autre forme, une ligne répétée, un état illisible dans `CLAUDE_PLUGIN_DATA`, ou un `origin/main`
+illisible dans un projet dont un fichier nomme la clé, refusent les appels du sous-agent.
+
+- `agent-clock` : `<minutes de l'alerte> | <minutes de l'arrêt>`
 
 Le ménage après un agent fini (`agent_cleanup.py`, au `SubagentStop` et au `SessionStart`) retire sans
 clé le worktree propre d'un agent fini (`.claude/worktrees/agent-*` ; fini : verrou d'un détenteur mort,

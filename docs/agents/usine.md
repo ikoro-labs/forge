@@ -51,6 +51,13 @@ Le délai entre deux passes du répartiteur, que la minuterie du poste lit (dema
 
 - `feature-dir` : `docs/features`
 
+## Découpage
+
+La durée estimée au-delà de laquelle la part d'un ticket est coupée avant son lancement, en minutes
+(ticket #424) : `forge:feature-build` la compare à la ligne `Durée estimée` du ticket.
+
+- `part-duration-max` : `20`
+
 ## Rejeu et contrôles
 
 - `ci-replay` : `uv run --no-project --quiet --with pytest==9.2.0 python -m pytest tests`

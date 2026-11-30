@@ -18,14 +18,25 @@ launches nothing more; a step of the undo that fails is named on the error outpu
 lock held by a live process, or unreadable, is a ticket another tick is on: it is left alone, and so is a ticket
 whose `zone:<zone>` label names a zone a live agent holds (`ZONE:` line, C07): it waits, takes no place and no lock.
 
+Each run of `dispatch-command` waits two hours, not ten minutes, for idle background work (`BACKGROUND_CEILING`), and
+starts through `dispatch.py run <project> <n> <attempt> <command as JSON>`, a process apart that is its parent: it
+hands its pid back to the tick (the pid locked and stopped is the command's own), waits for it, then writes the `end`
+line of the trace, with the cost and the kind of result when the command printed them as JSON.
+
 A claimed ticket whose agent is dead (a dead lock, or none while the assignee is `agent-login`) is relaunched from its
 branch and its PR, unless a PR that closes it is merged or its open PR waits for a human (`needs-your-attention`).
 A comment with the marker `<!-- forge-dispatch relaunch <n> -->` is posted before each relaunch; the tick counts those
 comments, it keeps no state. At `dispatch-relaunch-cap` the ticket loses `agent-claimed` and its assignee and gains
 `needs-your-attention`; without the key it gains the label alone, and nothing is relaunched.
 
+A claimed ticket the tick does not resume (a live agent, an unreadable lock, or no lock and another assignee) is
+alerted once its last activity on GitHub (the `updated_at` of the ticket and of the PRs that cite it) is as old as
+`project-idle-max`: one comment, then `needs-your-attention`. Nothing is stopped or unclaimed; the label silences
+the next ticks and holds a relaunch. The alerts come after the launches and the questions.
+
 Then the tick has the oldest due question of an agent decided (part 8c, A58, A60 to A62), one per tick, under the lock
-`q-<n>` and no place: a detached `dispatch.py question` runs the decider under `run-limits`, then applies its verdict.
+`q-<n>` and no place: a detached `dispatch.py question` runs the decider under `run-limits` and a spending bound of
+5 USD, then applies its verdict.
 Last, the tick removes the worktree of each closed ticket that no agent holds, is clean and has its commit pushed
 (Q9); one that fails a condition stays, and an `ARBRE:` line says why.
 
@@ -36,6 +47,8 @@ repeated, empty or unreadable exits 2 and names it, without quoting a command. `
 `origin/main` too: absent, repeated or other than `on`, no agent is launched and the line says why.
 `dispatch-relaunch-cap` (an integer, absent allowed) is read as the others. `agent-login` and
 `agent-token-command`, when either is there, give each agent the environment of the App (`agent_identity`).
+`project-idle-max` (a delay; absent, no ticket is alerted) that cannot be read makes the tick exit 2 after it has
+launched.
 
 Exit codes. 0: the tick is done, or has nothing to do (a key absent, autonomy closed, the factory paused).
 1: a `gh` call failed, or a claim was undone. 2: a key or the identity cannot be read, or the guard file git
@@ -54,11 +67,12 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import NamedTuple
+from typing import IO, Any, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
@@ -78,8 +92,17 @@ import question_delay  # noqa: E402  its reader of a delay, and of the list of i
 import sla  # noqa: E402  the order of the queue
 import usine  # noqa: E402  the reader of the keys
 
+
+class Run(NamedTuple):
+    """A run of `dispatch-command`: what its end line names, and the project its lock is under."""
+
+    project: Path
+    ticket: int
+    attempt: int
+
+
 Runner = Callable[[list[str], Path], str]
-Launcher = Callable[[list[str], Path, Mapping[str, str]], int]
+Launcher = Callable[[list[str], Path, Mapping[str, str], Run | None], int]
 Stopper = Callable[[int], None]
 Executor = Callable[[list[str], Path, Mapping[str, str]], tuple[int, str]]
 
@@ -87,13 +110,18 @@ TICK_KEY = "dispatch-tick"
 COMMAND_KEY = "dispatch-command"
 SLOTS_KEY = "agent-slots"
 CAP_KEY = "dispatch-relaunch-cap"
+IDLE_KEY = "project-idle-max"
+NOT_RESUMED = {"alive": "agent running", "unreadable": "lock unreadable", "absent": "no dispatcher lock"}
 AUTONOMY_KEY = "agent-autonomy"
 READY = "ready-for-agent"
 NEEDS_INFO = "needs-info"
 DECIDERS = ("staff-engineer", "product-owner")
+DECIDER_BUDGET_USD = "5"  # the most one run of a decider may spend (`--max-budget-usd`); no key sets it
 CLAIMED = "agent-claimed"
 WORKTREE_PREFIX = "forge-dispatch-"  # the agent's name and its worktree's: outside `agent-*`, which the cleanup of finished agents owns
 ZONE_LABEL = "zone:"
+# Given to every run of `dispatch-command`: how long `claude -p` stays idle, after its last turn, waiting for background work.
+BACKGROUND_CEILING = {"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "7200000"}  # two hours; without it, 10 minutes
 GIT_TIMEOUT = 60
 ATTENTION = "needs-your-attention"
 ISSUES = "repos/{owner}/{repo}/issues"
@@ -225,15 +253,75 @@ def finish(project: Path, reason: str) -> int:
     return DONE
 
 
-def spawn(argv: list[str], cwd: Path, env: Mapping[str, str]) -> int:
-    """Start the agent apart from the tick, with no input and no output of its own, and answer its pid at once."""
+def apart(argv: list[str], cwd: Path | None, env: Mapping[str, str], **streams: Any) -> subprocess.Popen[bytes]:
+    """Start `argv` apart from this process, with the options of the relay; `streams` replaces its null ones."""
     try:
-        process = subprocess.Popen(argv, cwd=cwd, env=dict(env), **handoff_relay.detached())  # noqa: S603 - a protected key
+        return subprocess.Popen(argv, cwd=cwd, env=dict(env), **{**handoff_relay.detached(), **streams})  # noqa: S603 - a protected key
     except OSError:
         if not handoff_relay.WINDOWS:
             raise
-        process = subprocess.Popen(argv, cwd=cwd, env=dict(env), **handoff_relay.detached(breakaway=False))  # noqa: S603
-    return process.pid
+        return subprocess.Popen(argv, cwd=cwd, env=dict(env), **{**handoff_relay.detached(breakaway=False), **streams})  # noqa: S603 - a protected key
+
+
+def spawn(argv: list[str], cwd: Path, env: Mapping[str, str], run: Run | None = None) -> int:
+    """Start the agent apart from the tick, with no input and no output of its own, and answer its pid at once.
+
+    A `run` of `dispatch-command` goes through `dispatch.py run` (`watch`), a process in between that starts the
+    command, says its pid, waits for it and traces its end: the pid answered is the command's own. `OSError` when
+    the command, or the process in between, cannot start.
+    """
+    if run is None:
+        return apart(argv, cwd, env).pid
+    between = [sys.executable, str(Path(__file__).resolve()), "run", str(run.project), str(run.ticket), str(run.attempt), json.dumps(argv)]
+    process = apart(between, cwd, env, stdout=subprocess.PIPE)
+    assert process.stdout is not None
+    with process.stdout:
+        said = process.stdout.readline().decode("utf-8", "replace").strip()
+    if not said.isdecimal():
+        raise OSError(said or "le lanceur n'a rendu aucun pid")
+    return int(said)
+
+
+def outcome(printed: IO[bytes]) -> dict[str, object]:
+    """The cost and the kind of the result a run printed as JSON (`--output-format json`), nothing from other output.
+
+    The object of `type` `result`, or with `--verbose` the last one of the list of messages. Which values of the two
+    the line keeps is the trace's own choice.
+    """
+    try:
+        printed.seek(0)
+        said = json.loads(printed.read())
+    except (OSError, ValueError, RecursionError, MemoryError):
+        return {}
+    for found in reversed(said if isinstance(said, list) else [said]):
+        if isinstance(found, dict) and found.get("type") == "result":
+            return {"cost_usd": found.get("total_cost_usd"), "result": found.get("subtype")}
+    return {}
+
+
+def watch(project: Path, number: int, attempt: int, argv: list[str], sleep: Callable[[float], None] = time.sleep) -> int:
+    """`dispatch.py run`: start `argv` in the current folder, say its pid, wait for its end, then trace that end.
+
+    The command is reaped only once the lock names it (or after the polls of `holds`): on Linux, the tick can thus
+    read the start time it writes on the lock even of a command that ends at once. On Windows an ended process gives
+    no start time: the claim of a command that ends before that read is undone. Its output goes to a file, not a
+    pipe, so that a process it leaves behind cannot make the wait last.
+    """
+    root = Path(handoff_header.main_checkout_path(project))
+    with tempfile.TemporaryFile() as printed:
+        began = time.monotonic()
+        try:
+            process = apart(argv, None, os.environ, stdout=printed)
+        except OSError as error:
+            print(error, flush=True)  # the tick reads it, and undoes the claim
+            return GH_FAILED
+        with contextlib.suppress(OSError):  # a tick that is gone has closed its end
+            print(process.pid, flush=True)
+        holds(root, str(number), sleep, process.pid)
+        code = process.wait()
+        seconds = round(time.monotonic() - began)
+        dispatch_trace.write("end", project, ticket=number, attempt=attempt, code=code, seconds=seconds, **outcome(printed))
+    return DONE
 
 
 def terminate(pid: int) -> None:
@@ -321,10 +409,10 @@ def verdict_of(code: int, printed: str) -> tuple[str | None, str]:
     return None, result
 
 
-def holds(root: Path, key: str, sleep: Callable[[float], None]) -> bool:
-    """True once the lock `key` names this process (the tick writes the runner's pid after the launch); else it is another's."""
+def holds(root: Path, key: str, sleep: Callable[[float], None], pid: int | None = None) -> bool:
+    """True once the lock `key` names `pid`, this process by default (the tick writes the pid after the launch); else it is another's."""
     for _ in range(OWN_POLLS):
-        if agent_lock.own(root, key, {os.getpid()})[0]:
+        if agent_lock.own(root, key, {pid or os.getpid()})[0]:
             return True
         sleep(OWN_PAUSE)
     return False
@@ -358,7 +446,7 @@ def decide(root: Path, number: int, decider: str, run: Runner, execute: Executor
         print(f"QUESTION: #{number} laissé : pas une seule question d'un agent à décider, ou le ticket n'attend plus")
         return DONE, False
     bound = [sys.executable, str(BOUNDED), "--memory-mb", str(memory), "--timeout", str(timeout), "--"]
-    argv = [*bound, "claude", "-p", "--agent", f"forge:{decider}", "-n", f"forge-dispatch-q-{number}", "--output-format", "json", prompt_of(number, asked[0], delay_text)]
+    argv = [*bound, "claude", "-p", "--agent", f"forge:{decider}", "-n", f"forge-dispatch-q-{number}", "--output-format", "json", "--max-budget-usd", DECIDER_BUDGET_USD, prompt_of(number, asked[0], delay_text)]
     try:
         try:
             code, printed = execute(argv, root, {**os.environ, "CLAUDE_PROJECT_DIR": str(root)})
@@ -423,6 +511,7 @@ class Dispatcher:
         self.root = Path(handoff_header.main_checkout_path(project))
         self.config, self.keys, self.run_gh, self.launch, self.stop = config, keys, run, launch, stop
         self.started: list[int] = []
+        self.unresumed: list[tuple[dict, str]] = []  # the claimed tickets left alone, and why
         self._login: str | None = None
         self._pulls: list[dict] | None = None
 
@@ -520,7 +609,7 @@ class Dispatcher:
         if argv is None:
             return False
         try:
-            env = self.environment(ticket)
+            env = {**self.environment(ticket), **BACKGROUND_CEILING}
             agent_lock.claim(self.root, ticket, os.getpid(), name, zones_of(item), str(folder))
         except agent_lock.LockHeld as held:
             print(f"CLAIM: #{number} laissé : {held}")
@@ -529,6 +618,7 @@ class Dispatcher:
             raise Failure(f"revendication de #{number} impossible : {error}", None) from error
         done: list[tuple[str, Callable[[], str]]] = []
         pid: int | None = None
+        attempt = (relaunch or 0) + 1
         try:
             if self.make_worktree(folder):
                 done.append(("l'arbre de travail", lambda: self.git("worktree", "remove", str(folder))))
@@ -543,7 +633,7 @@ class Dispatcher:
             else:
                 text = f"{MARKER.format(relaunch)}\nforge-dispatch: the agent of this ticket died; relaunch {relaunch}, from its branch and its PR."
                 self.write("POST", f"{number}/comments", f"body={text}")
-            pid = self.launch(argv, folder, env)
+            pid = self.launch(argv, folder, env, Run(self.project.absolute(), number, attempt))
             started = handoff_header.process_start(pid)
             if not started:
                 raise OSError(f"le pid {pid} a déjà disparu, sans heure de départ")
@@ -554,7 +644,7 @@ class Dispatcher:
             self.undo(ticket, done, keep_lock=relaunch is not None)
             reason = "gh" if isinstance(error, (RuntimeError, ValueError)) else None
             raise Failure(f"revendication de #{number} défaite : {error}", reason) from error
-        dispatch_trace.write("relaunch" if relaunch else "claim", self.project, ticket=number, attempt=(relaunch or 0) + 1)
+        dispatch_trace.write("relaunch" if relaunch else "claim", self.project, ticket=number, attempt=attempt)
         print(f"LANCÉ: #{number} ({'relance ' + str(relaunch) if relaunch else 'revendication'}, pid {pid})")
         self.started.append(number)
         return True
@@ -585,6 +675,51 @@ class Dispatcher:
             self._pulls = question_delay.gh_list(self.run_gh, self.project, f"{PULLS}?state=all&per_page=100")
         return [pull for pull in self._pulls if str(number) in guard_pr_cap.cited(str(pull.get("body") or ""))]
 
+    def over(self, number: int) -> str | None:
+        """Why a claimed ticket is out of the tick's hands: a merged PR closes it, or an open PR waits for a human."""
+        for pull in self.pulls_of(number):
+            if pull.get("merged_at") and str(number) in guard_pr_cap.CLOSING.findall(str(pull.get("body") or "")):
+                return f"la PR #{pull.get('number')} qui le ferme est fusionnée"
+            if pull.get("state") == "open" and ATTENTION in question_delay.label_names(pull):
+                return f"la PR #{pull.get('number')} attend un humain (`{ATTENTION}`)"
+        return None
+
+    def alert(self, item: dict, why: str, now: datetime, delay: timedelta) -> None:
+        """One comment, then the label, on a ticket idle for `delay`; nothing is stopped or unclaimed.
+
+        The comment comes first: a label GitHub refuses leaves a ticket the next stall alerts again, never a label
+        without its reason. The PRs are read for a ticket that is itself old, and only then.
+        """
+        number, last = item["number"], question_delay.instant(item.get("updated_at"))
+        if last is None or now - last < delay or self.over(number):
+            return
+        moved = (question_delay.instant(pull.get("updated_at")) for pull in self.pulls_of(number))
+        last = max([last, *(found for found in moved if found is not None)])
+        if now - last < delay:
+            return
+        minutes = int((now - last).total_seconds() // 60)
+        text = f"forge-dispatch: no activity for {minutes} min. Not resumed: {why}. Nothing stopped. No relaunch while {ATTENTION} is set."
+        self.write("POST", f"{number}/comments", f"body={text}")
+        self.write("POST", f"{number}/labels", f"labels[]={ATTENTION}")
+        print(f"INACTIF: #{number} : aucune activité depuis {minutes} min ({why}), signalé par `{ATTENTION}`")
+
+    def idle(self, now: datetime) -> int:
+        """Alert the tickets left alone without activity for `project-idle-max`; the exit code (2: the key cannot be read)."""
+        values = self.config.get(IDLE_KEY, [])
+        if not values:
+            print(f"TICK: sans objet (clé `{IDLE_KEY}` absente) : aucun ticket inactif n'est signalé")
+            return DONE
+        delay = question_delay.parse_delay(values[0]) if len(values) == 1 else None
+        if delay is None:
+            print(f"TICK: clé illisible : clé `{IDLE_KEY}` : une seule ligne attendue, un nombre au-dessus de 0 suivi de `min`, `h` ou `j`", file=sys.stderr)
+            return UNREADABLE
+        try:
+            for item, why in self.unresumed:
+                self.alert(item, why, now, delay)
+        except (RuntimeError, ValueError) as error:
+            raise Failure(f"gh en échec : {error}") from error
+        return DONE
+
     def relaunches_of(self, number: int) -> int:
         """The relaunches already made for ticket `number`: its comments that carry the marker (C08, G6)."""
         comments = question_delay.gh_list(self.run_gh, self.project, f"{ISSUES}/{number}/comments?per_page=100")
@@ -606,15 +741,11 @@ class Dispatcher:
         assignees = [str(who.get("login", "")).lower() for who in item.get("assignees") or [] if isinstance(who, dict)]
         agent = [line.strip().lower() for line in self.config.get(agent_identity.LOGIN_KEY, [])]
         if state in ("alive", "unreadable") or (state == "absent" and not set(agent) & set(assignees)):
+            self.unresumed.append((item, NOT_RESUMED[state]))
             return None
-        for pull in self.pulls_of(number):
-            labels = question_delay.label_names(pull)
-            if pull.get("merged_at") and str(number) in guard_pr_cap.CLOSING.findall(str(pull.get("body") or "")):
-                print(f"RELANCE: #{number} laissé : la PR #{pull.get('number')} qui le ferme est fusionnée")
-                return None
-            if pull.get("state") == "open" and ATTENTION in labels:
-                print(f"RELANCE: #{number} laissé : la PR #{pull.get('number')} attend un humain (`{ATTENTION}`)")
-                return None
+        if over := self.over(number):
+            print(f"RELANCE: #{number} laissé : {over}")
+            return None
         made = self.relaunches_of(number)
         cap = self.keys.cap
         if cap is None:
@@ -705,7 +836,7 @@ class Dispatcher:
             raise Failure(f"verrou de la question #{number} impossible : {error}", None) from error
         pid: int | None = None
         try:
-            pid = self.launch([sys.executable, str(Path(__file__).resolve()), "question", str(self.root), str(number), decider], self.root, env)
+            pid = self.launch([sys.executable, str(Path(__file__).resolve()), "question", str(self.root), str(number), decider], self.root, env, None)
             started = handoff_header.process_start(pid)
             if not started:
                 raise OSError(f"le pid {pid} a déjà disparu, sans heure de départ")
@@ -802,9 +933,11 @@ def tick(project: Path, run: Runner, launch: Launcher, stop: Stopper, now: datet
     boss = Dispatcher(project, config, keys, run, launch, stop)
     free = max(slots - agent_lock.occupied(boss.root), 0)
     code, reason = DONE, None
+    now = now or datetime.now(timezone.utc)
     try:
         boss.run(ordered, items, claimed, free)
-        code = boss.questions(now or datetime.now(timezone.utc))
+        code = boss.questions(now)
+        code = boss.idle(now) or code
         boss.sweep()
     except Failure as failure:
         print(f"TICK: {failure}", file=sys.stderr)
@@ -831,7 +964,14 @@ def main(
     asking.add_argument("projet", type=Path)
     asking.add_argument("ticket", type=int)
     asking.add_argument("decider", choices=DECIDERS)
+    running = commands.add_parser("run", help="the process between the tick and a run of `dispatch-command`: wait for it, trace its end")
+    running.add_argument("projet", type=Path)
+    running.add_argument("ticket", type=int)
+    running.add_argument("attempt", type=int)
+    running.add_argument("agent", type=json.loads, help="the filled command, a JSON list")
     args = parser.parse_args(argv)
+    if args.command == "run":
+        return watch(args.projet, args.ticket, args.attempt, args.agent)
     if args.command == "question":
         return answer(args.projet, args.ticket, args.decider, run or factory_slo.run_command, execute or run_decider)
     return tick(args.projet, run or factory_slo.run_command, launch or spawn, stop or terminate)
