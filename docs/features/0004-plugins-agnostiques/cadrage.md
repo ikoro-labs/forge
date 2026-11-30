@@ -1,10 +1,7 @@
 ---
 feature: F-0004
 document: cadrage
-statut: accepte
-accepte_par: ikoro-labs
-accepte_le: 2026-11-30
-accepte_via: agent-autonomy
+statut: en-revue
 taille: L
 destinataires: ikoro-labs (humain de la clé `accepting-human`) ; acceptation par `/forge:feature-accept`, lancée par le modèle sous la clé `agent-autonomy` une fois les points ouverts tranchés ; forge:qc relit
 contexte: forge (plugin) ; touchés : manifeste et marketplace, `skills/`, `agents/`, `hooks/hooks.json` et les hooks, les scripts lancés par les skills, gabarit `usine.md`, `docs/installation.md`, `docs/sessions.md`
@@ -18,15 +15,16 @@ tags: [outils-agent, adaptateurs, compatibilite, perimetre]
 # F-0004 : cadrage
 
 F-0004 sépare forge en un coeur qui ne dépend d'aucun outil d'agent et en adaptateurs minces, un par
-outil : Claude Code reste le premier, sans régression ; Codex puis Google Antigravity viennent au lot B,
+outil : Claude Code reste le premier, sans régression ; Codex puis Kimi Code, puis Google Antigravity viennent au lot B,
 les modèles à poids ouverts au lot C, par un seul agent de terminal ouvert (section 2). Elle prouve
 qu'un projet peut mener la chaîne des features, le coder et la revue `forge:qc`, gardes comprises,
 depuis un autre outil que Claude Code, sans copie du plugin.
 
-Ce document de cadrage n'écrit que de la documentation. La décision du 2026-11-30 lève l'attente de
-fusion du lot 1 de F-0003 pour EXI-15 seulement ; Q4 reste en vigueur pour toute autre construction.
-Le risque de travaux simultanés avec #402 est borné par la spec. L'audit du plugin est en annexe A,
-la correspondance aux standards en annexe B.
+Repassé en revue le 2026-11-30 : les réponses humaines imposent les gardes, ajoutent Kimi Code et
+demandent des équivalents de modèles ; elles révisent le périmètre accepté et Q10.
+L'attente de F-0003 est levée pour toute la feature (#395, commentaire 7281702803, rapporté dans la
+séance du 2026-11-30). Les changements de `plugins/forge/hooks/` dépendent de #402 / PR #467.
+L'audit du plugin est en annexe A, la correspondance aux standards en annexe B.
 
 ## 1. Problème
 
@@ -80,14 +78,12 @@ Claude Code, se comporte exactement comme avant F-0004.
 
 ## 2. Périmètre
 
-Trois lots, dans l'ordre de la section 8, avec un premier incrément pris dans le lot B : un agent de
-code qui tourne sous Codex. La construction de cet incrément EXI-15 peut commencer avant la fusion
-du lot 1 de F-0003 ; viennent ensuite le lot A, le reste du lot B puis le lot C, toujours après cette
-fusion. Le lot A ne
-change aucun comportement sous Claude Code. Les lots B et C sont décidés par l'humain (Q2) : forge
-vise à être aussi indépendant de l'outil que possible. Ce que chacun promet dépend de sa sonde : un
-outil dont la sonde échoue reçoit un adaptateur sans gardes, documenté comme tel, où la clé
-`agent-autonomy` est refusée.
+Trois lots, avec un premier incrément du lot B : Codex puis Kimi Code, chacun prouvé séparément
+avec les mêmes critères et les gardes exigés. Cet ordre est une décision par défaut ; le reste de
+l'ordre est lot A, reste du lot B (dont Antigravity), puis lot C. Aucune construction n'attend
+F-0003 (#395, commentaire 7281702803). Aucun essai Kimi avant que l'accès soit pris.
+Le lot A ne change aucun comportement sous Claude Code. Un outil sans preuve de ses gardes reste
+non éprouvé : il n'obtient pas d'essai sans gardes ni d'autorisation `agent-autonomy`.
 
 | Exigence | Contenu | Preuve |
 |---|---|---|
@@ -97,23 +93,34 @@ outil dont la sonde échoue reçoit un adaptateur sans gardes, documenté comme 
 | EXI-04 | Lot A. Un fichier partagé (`autonomie.md`, `protocole.md`, gabarits, scripts) se trouve sans dépendre de la substitution de `${CLAUDE_PLUGIN_ROOT}` dans le Markdown, propre à Claude Code. Décidé (Q8) : sous Claude Code, la substitution reste ; sous Codex, la sonde dit si elle a lieu ; à défaut, une copie produite par adaptateur, gardée par un test, une seule source dans le dépôt | doc Claude Code, variables d'environnement des plugins ; Agent Plugins 1.0, section des variables de chemin |
 | EXI-05 | Lot A. Le coeur des hooks lit un événement neutre (événement, nature de l'outil, commande, chemins, rôle de l'agent, session) et rend une décision neutre ; un adaptateur par outil traduit l'entrée et la sortie. Un garde de rôle ou de commande qui reçoit une charge qu'il ne sait pas lire refuse et l'écrit au journal des refus ; un hook qui avertit ou observe laisse passer (Q7). `guard_ticket_budget.py`, qui admet aujourd'hui un `tool_input` qui n'est pas un dictionnaire, s'aligne | `.claude/rules/forge.md`, hooks et scripts (un garde vaut refus quand il échoue) ; doc des hooks de Codex |
 | EXI-06 | Lot A. Adaptateur Claude Code par extraction pure : `hooks.json`, les sorties et les refus inchangés ; les 127 fichiers de tests (2 778 méthodes `test_`) passent sans changement d'attente sous Linux et Windows, `claude plugin validate` passe sur le dépôt et le plugin | `CLAUDE.md`, vérifier avant toute PR ; demande (« sans régression ») |
-| EXI-07 | Lot A. Les rôles en source neutre : le corps de chaque agent ne cite aucun outil propre ; ce qui l'est (modèle, effort, outils permis) vit dans un en-tête par outil, produit depuis une table unique et gardé par un test ; les en-têtes produits pour Claude Code sont identiques octet pour octet à ceux d'aujourd'hui (Q9). Le modèle d'un rôle sous un autre outil vient d'une clé de `usine.md` par outil ; absente, l'en-tête ne fixe pas de modèle (Q10) | doc Claude Code des plugins ; doc des sous-agents de Codex (fichiers TOML) |
+| EXI-07 | Lot A. Les rôles en source neutre : le corps de chaque agent ne cite aucun outil propre ; ce qui l'est (modèle, effort, outils permis) vit dans un en-tête par outil, produit depuis une table unique et gardé par un test ; les en-têtes produits pour Claude Code sont identiques octet pour octet à ceux d'aujourd'hui (Q9). Le modèle et l'effort suivent EXI-17, qui révise Q10 | doc Claude Code des plugins ; doc des sous-agents de Codex (fichiers TOML) |
 | EXI-08 | Lot A. Le contrat d'orchestration en verbes neutres (lancer un rôle dans un contexte neuf et isolé, attendre son retour, reprendre plus tard), avec une table par outil chargée à la demande ; le lanceur sans interface du répartiteur de F-0003 devient une commande de l'adaptateur | `skills/feature-build/SKILL.md` ; F-0003, EXI-12 |
-| EXI-15 | Premier incrément, pris dans le lot B et construit avant le lot A. Un agent de code tourne sous Codex ; une partie pourra être reprise après le lot A. Borne d'arrivée proposée par la session, que l'humain n'a pas donnée : cet agent mène un ticket d'essai jusqu'à une PR en brouillon. Le cadrage ne fixe pas quels gardes cet incrément porte : la spec le tranche. Sans gardes, la clé `agent-autonomy` est refusée sous cet outil | ordre et agent de code sous Codex : décision humaine du 2026-11-30, #395, commentaire 7276412805 ; borne d'arrivée : proposition de la session |
+| EXI-15 | Premier incrément du lot B, avant le lot A : un agent de code sous Codex, avec gardes, bac à sable, contrôle du diff et publication par le script seul ; borne proposée : PR en brouillon. Kimi suit selon EXI-16 | réponses humaines du 2026-11-30, séance dédiée ; borne et ordre : défauts proposés |
+| EXI-16 | Kimi Code est visé au lot B et au premier incrément, après Codex par défaut : mêmes critères, preuves séparées, aucun essai avant accès. Traducteur rendant tout échec en refus et enfermement fourni par nous, réseau limité au fournisseur et écriture au seul worktree ; sondes d'un garde planté et trop lent, résultat réel consigné. Une limite non garantie est déclarée et bloque l'essai si elle invalide un critère | réponses et faits vérifiés du 2026-11-30, séance dédiée ; docs Kimi citées dans la spec, aucun essai |
+| EXI-17 | Équivalents de modèles par niveau, défauts proposés par outil, remplaçables dans `usine.md` ; efforts des rôles conservés, medium devient high sous Kimi ; refus clair avant lancement si le modèle n'est pas proposé par l'outil installé. Révise Q10, qui laissait le modèle non fixé sans clé | demande humaine et table proposée du 2026-11-30, séance dédiée ; critères dans la spec |
 | EXI-09 | Lot B. Adaptateur Codex : manifeste Codex (`extensions.com.openai` ou `.codex-plugin/plugin.json`), hooks branchés par l'adaptateur, correspondance des outils (`Bash`, `apply_patch`, `spawn_agent`, MCP), rôles en fichiers d'agent Codex, entrée de marketplace Codex | doc Codex des plugins, des hooks et des sous-agents, lue le 2026-11-28 ; rien d'éprouvé |
 | EXI-10 | Lot B. L'essai de bout en bout (`e2e_trial.py`, dépôt d'essai de la clé `e2e-repo`) passe sous Codex, avec un défaut planté que les gardes refusent | `docs/agents/usine.md`, essai de bout en bout |
 | EXI-11 | Lots A et B. Les instructions d'un projet : le gabarit `usine.md` et `docs/installation.md` disent comment tenir un `AGENTS.md` lu par tous les outils et un `CLAUDE.md` qui importe `@AGENTS.md` puis ajoute les règles propres à Claude Code, sans lien symbolique ; ce dépôt garde son `CLAUDE.md` (Q13) ; la page dit ce qui marche sous chaque outil, et ce qui reste propre à Claude Code | agents.md ; doc Claude Code de la mémoire (lecture d'`AGENTS.md` dès 2.1.277) |
-| EXI-13 | Lot B, après Codex. Adaptateur Antigravity, sonde d'abord : ses hooks refusent par une réponse JSON (`decision: deny`) en sortie 0, pas par le code 2, et un hook qui plante laisse passer ; l'adaptateur rend donc chaque échec de garde en refus explicite. La charge ne porte ni l'identité de l'agent ni `file_path`. Skills, `AGENTS.md`, plugins et sous-agents existent ; lancement sans interface par `agy -p`. Jamais promis à parité complète (Q15) | doc Antigravity (hooks, build-plugins, cli/headless, subagents), lue le 2026-11-28, pages non datées ; rien d'éprouvé |
+| EXI-13 | Lot B, après Codex et Kimi. Adaptateur Antigravity, sonde d'abord : ses hooks refusent par une réponse JSON (`decision: deny`) en sortie 0, pas par le code 2, et un hook qui plante laisse passer ; l'adaptateur rend donc chaque échec de garde en refus explicite. La charge ne porte ni l'identité de l'agent ni `file_path`. Skills, `AGENTS.md`, plugins et sous-agents existent ; lancement sans interface par `agy -p`. Jamais promis à parité complète (Q15) | doc Antigravity (hooks, build-plugins, cli/headless, subagents), lue le 2026-11-28, pages non datées ; rien d'éprouvé |
 | EXI-14 | Lot C. Les modèles à poids ouverts par un seul agent de terminal ouvert, sans adaptateur par modèle : Codex CLI (Apache-2.0) avec un fournisseur à poids ouverts, sur l'adaptateur Codex du lot B. Codex n'accepte plus que l'API Responses : Ollama et LM Studio la servent, un autre serveur demande un traducteur. Repli si la sonde échoue : Qwen Code, puis OpenCode (Q16) | discussion openai/codex 7782, doc de compatibilité OpenAI d'Ollama, lues le 2026-11-28 ; rien d'éprouvé |
 | EXI-12 | Lots A, B et C. Documentation : chaque clé nouvelle dans le gabarit `plugins/forge/templates/usine.md`, la page de `docs/` qui en traite, `docs/sessions.md` pour la passation, l'entrée du `CHANGELOG.md` | `.claude/rules/forge.md`, version et journal |
+
+Défauts proposés pour EXI-17 (fort / courant / léger), remplaçables dans `usine.md` :
+
+| Outil | Fort : escalade coder | Courant : coder, juges, décideurs | Léger : qc-gate, synchronisation |
+|---|---|---|---|
+| Claude Code | opus | sonnet | haiku |
+| Codex | gpt-6-astra | gpt-6.1-sol | gpt-6-luna |
+| Kimi Code | k3.1-pro | k3-256k | kimi-for-coding |
+
+Les efforts restent ceux des en-têtes actuels des rôles ; sous Kimi, `medium` devient `high`.
+Ces équivalences sont proposées, sans preuve de qualité égale ; la disponibilité Kimi reste à vérifier.
 
 **La stratégie d'adaptateur, pour ce qu'aucun standard ne couvre.** Elle se fixe dans la spec ; le
 cadrage en pose la forme.
 
-Les réponses du 2026-11-30 fixent l'ordre et le périmètre de ce premier incrément, mais ne donnent
-pas sa borne d'arrivée et ne décident ni quels gardes il doit porter ni comment son essai est
-construit. La spec tranchera les gardes et l'essai. Le cadrage refuse déjà la clé `agent-autonomy`
-à un outil sans gardes.
+Les réponses du 2026-11-30 exigent les gardes. La spec fixe les preuves par outil ; la PR en
+brouillon reste une borne proposée par défaut. La voie sans gardes est écartée.
 
 - *Hooks.* Une table neutre dit quel garde s'applique à quel geste (commande shell, écriture de
   fichier, lancement d'un rôle, message de fin, appel à GitHub). Chaque adaptateur en tire son fichier
@@ -148,7 +155,7 @@ service tirés des transcripts, dont le format n'est pas stable sous Codex selon
 référence citée par l'humain) n'est ni un agent ni un garde : il n'a ni refus d'outil ni mode sans
 interface, et ne remplace pas le répartiteur de F-0003 (Q16). Un adaptateur par modèle. Cursor, Copilot et les
 autres clients d'Agent Plugins 1.0 : ils n'ont que les skills, sans gardes. Un serveur MCP pour les
-scripts déterministes (Q11, décidé : les deux outils lancent des commandes). La traduction du contenu en anglais, chantier à
+scripts déterministes (Q11, décidé : les outils visés lancent des commandes). La traduction du contenu en anglais, chantier à
 part (`.claude/rules/forge.md`, prose). La configuration des projets consommateurs, qui reste à leur
 session. macOS. Les suites de ces points se commentent sur l'issue de suivi #395.
 
@@ -163,7 +170,7 @@ Sans objet (clé `entry-gate` absente) : les besoins de ce dépôt viennent de s
 
 | Question | Réponse |
 |---|---|
-| Quelle métrique prouve que ça marche | Non-régression : les 2 778 méthodes de test vertes sous Linux et Windows à chaque PR, et l'essai de bout en bout sous Claude Code qui passe avant et après le lot A. Parité : par outil, la part des 18 scripts de hook et des 21 skills qui ont un test d'adaptateur vert (cible lot A : 18 sur 18 pour Claude Code ; lot B : les gardes sur 18 pour Codex). Un test de contrat par garde : le même événement neutre rend la même décision quel que soit l'adaptateur. Lot B : l'essai de bout en bout sous Codex qui passe. Premier incrément (borne proposée par la session) : le ticket d'essai mené sous Codex jusqu'à une PR en brouillon. Antigravity : la sonde de la section 8 passe, sinon adaptateur sans gardes documenté (Q15). Lot C : l'essai de bout en bout sous Codex CLI avec un modèle à poids ouverts qui passe, défaut planté refusé |
+| Quelle métrique prouve que ça marche | Non-régression : les 2 778 méthodes de test vertes sous Linux et Windows à chaque PR, et l'essai de bout en bout sous Claude Code qui passe avant et après le lot A. Parité : par outil, la part des 18 scripts de hook et des 21 skills qui ont un test d'adaptateur vert (cible lot A : 18 sur 18 pour Claude Code ; lot B : les gardes sur 18 pour Codex). Un test de contrat par garde : le même événement neutre rend la même décision quel que soit l'adaptateur. Lot B : l'essai de bout en bout sous Codex qui passe. Premier incrément (borne proposée par la session) : un ticket d'essai sous Codex puis sous Kimi, chacun jusqu'à une PR en brouillon avec les mêmes preuves. Antigravity : la sonde de la section 8 passe, sinon adaptateur non éprouvé, sans essai ; la réponse du 2026-11-30 révise le repli de Q15. Lot C : l'essai de bout en bout sous Codex CLI avec un modèle à poids ouverts qui passe, défaut planté refusé |
 | Quelle alerte si ça casse | Un job de CI rouge (tests, `validate`, `lint`) ; un essai de bout en bout en `FAIL` sous l'un des outils ; un garde qui refuse pour charge illisible plus d'une fois sur un même outil, relevé par le journal des refus |
 | Que voit-on dans une trace | À ajouter : la ligne du journal des refus porte l'adaptateur et la nature de l'événement neutre ; une ligne par charge illisible (outil, événement, champs manquants) ; le rapport de l'essai de bout en bout nomme l'outil sous lequel il a tourné |
 
@@ -171,58 +178,62 @@ Sans objet (clé `entry-gate` absente) : les besoins de ce dépôt viennent de s
 
 | Risque | Mitigation | Signal |
 |---|---|---|
-| Les gardes ne se chargent pas sous Codex : la page Codex de construction des plugins dit les hooks de cycle de vie réservés aux plugins installés à la main dans l'application de bureau, hors de l'annuaire public ; la page des hooks dit qu'un plugin activé peut en livrer | Sonde sur une vraie installation de Codex avant la spec du lot B ; si les gardes ne se chargent pas, l'adaptateur Codex se déclare sans gardes et la clé `agent-autonomy` y est refusée | L'essai sous Codex laisse passer le défaut planté |
+| Les gardes ne se chargent pas sous Codex : la page Codex de construction des plugins dit les hooks de cycle de vie réservés aux plugins installés à la main dans l'application de bureau, hors de l'annuaire public ; la page des hooks dit qu'un plugin activé peut en livrer | Sonde sur une vraie installation de Codex avant la spec du lot B ; si les gardes ne se chargent pas, l'essai est bloqué et l'adaptateur reste non éprouvé | L'essai sous Codex laisse passer le défaut planté |
 | Aujourd'hui déjà, les gardes de forge tournent sous Codex sur une charge mal lue et laissent passer (risque non prouvé, aucun essai) | EXI-05 : charge illisible vaut refus ; une fixture de charge Codex par garde ; une ligne « non pris en charge sous Codex » dans `docs/installation.md` | Un test de fixture Codex qui rend « admis » |
 | Sans `agent_type` dans la charge de Codex, deux filtres de garde par rôle seraient inertes, en silence | La sonde Codex relève la charge réelle ; un filtre qui ne peut pas s'appliquer est dit par l'adaptateur | Un test de filtre de rôle qui passe sous Claude Code et pas sur une fixture Codex |
 | Régression sous Claude Code pendant l'extraction | Lot A par extraction pure, derrière les tests existants, attentes inchangées ; une PR par garde | Une méthode de test rouge, un essai de bout en bout en `FAIL` |
-| Travail simultané avec #402 : des fichiers ou interfaces peuvent se recouper avec EXI-15 | La spec borne ce recouvrement et nomme comme dépendance tout fichier partagé avec #402 ; le reste de la construction attend la fusion du lot 1 de F-0003 | Un conflit ou une interface modifiée par les deux travaux |
+| Travail simultané avec #402 : des fichiers ou interfaces peuvent se recouper avec EXI-15 | Qui modifie `plugins/forge/hooks/` porte aussi #402 / PR #467 et aligne les interfaces (recommandé sur #395, commentaire 7281702803, repris ici) ; aucune attente de F-0003 | Un conflit ou une interface modifiée par les deux travaux |
 | Beaucoup de PR de chemins protégés, donc de fusions humaines (H1) | Grouper par garde ; dire dans la spec combien de PR touchent `hooks.json` | Plus de PR en attente de l'humain que de PR fusionnées sur une semaine |
 | Les standards bougent : une source secondaire dit Agent Plugins 1.0 en brouillon, la page de la spec le dit publié ; deux pages Codex se contredisent sur les sous-agents | `$schema` épinglé ; textes relus et datés avant la spec | Une page de référence changée depuis la lecture |
 | Un `plugin.json` à la racine gêne Claude Code, qui lit `.claude-plugin/plugin.json` | `claude plugin validate` dans la CI dès la première PR du lot A | Un avertissement ou un échec de `validate` |
-| Trois adaptateurs à tenir sans utilisateur réel hors de Claude Code | Choix de l'humain (Q2) ; chaque sonde peut réduire un adaptateur à « sans gardes » | Un adaptateur sans test vert pendant un mois |
+| Quatre adaptateurs à tenir sans preuve réelle hors de Claude Code | Choix de l'humain (Q2) ; chaque sonde peut bloquer l'essai et laisser l'adaptateur non éprouvé | Un adaptateur sans test vert pendant un mois |
+| Kimi laisse passer un garde planté ou trop lent ; aucune identité de sous-agent ni bac à sable documentés | EXI-16 : refus traduit, enfermement fourni par nous, sondes réelles ; si un refus manque, essai bloqué ; aucune garantie masquée | Une sonde laisse exécuter le geste interdit ou ne permet pas d'attribuer le rôle |
 | Sous Antigravity, un garde qui plante laisse passer (doc des plugins), contre la règle « un garde vaut refus quand il échoue » | L'adaptateur attrape tout échec du coeur et rend `decision: deny` ; la sonde plante un garde exprès | Un garde planté qui rend « admis » sous Antigravity |
 | L'accès à Codex du compte connecté au poste est d'un mois et finit vers le 2026-12-28 | Essayer d'abord un agent de code Codex avant cette date, jusqu'à une PR en brouillon (borne proposée par la session) ; décider de la suite de l'accès au vu de l'essai (Q14) | Aucun ticket d'essai arrivé à une PR en brouillon avant le 2026-12-28 |
 | Le lot C hérite des limites de Codex : API Responses seule, un traducteur à poser pour un serveur autre qu'Ollama ou LM Studio | Ollama sur le poste pour la sonde du lot C, à faire plus tard ; repli Qwen Code puis OpenCode (Q17, Q16) | La sonde du lot C sans refus de garde sous `codex exec` |
 
 ## 6. Faisabilité des données
 
-Aucune donnée d'un client. Le lot A se mesure sur la suite de tests et l'essai de bout en bout
-existants. Pour le premier incrément du lot B, le poste a une connexion ChatGPT Codex correspondant
-au compte à un mois d'accès. Depuis le 2026-11-30, `codex` est dans le `PATH` via `~/.local/bin`,
-lien vers la copie embarquée 0.163.0-alpha.10.2 ; `codex --version` et `codex login status` ont été
-lancés. La suite de l'accès après le 2026-12-28 sera décidée au vu de l'essai (Q14). Le lot B demande
-aussi des fixtures de charge de hook Codex, tirées de sa documentation puis d'une vraie session ; le
-chemin du transcript existe sous Codex, mais son format n'y est pas stable. L'audit du
-second plugin reste hors dépôt. Les chiffres relevés par la session de pilotage le 2026-11-28 sur
-`6572e1a` ont été recomptés sur `c2ecef9` (annexe A) ; les écarts y sont dits.
+Aucune donnée d'un client. Le lot A se mesure sur les tests et l'essai de bout en bout existants.
+Pour le premier incrément du lot B, le poste a une connexion ChatGPT Codex correspondant au compte à
+un mois d'accès (Q14) ; sa suite après le 2026-12-28 sera décidée au vu de l'essai.
+La note de pilotage du 2026-11-30 relève Codex 0.163.0-alpha.10.2 et Kimi Code 2.5.0 installé,
+jamais lancé pour ce travail ; l'accès Kimi n'est pas pris. Les charges réelles, les filtres et
+l'enfermement restent à éprouver séparément. Aucun bac à sable Kimi n'est documenté dans les pages
+lues ; ses hooks échouent ouverts. Ces faits sont consignés dans la séance dédiée, sans nouvelle
+vérification ici. Les chiffres de l'audit restent ceux de l'annexe A.
 
 ## 7. Décisions
 
 | Date | Décision | Par | Séance |
 |---|---|---|---|
 | 2026-11-28 | Forge garde tout ce qu'il fait et se sépare en un coeur neutre et des adaptateurs minces ; Claude Code reste le premier adaptateur, sans régression ; Codex est le deuxième candidat | ikoro-labs, demande relayée par sa session de pilotage (`idee.md`) | sans objet |
-| 2026-11-28 | Le cadrage s'écrit tout de suite ; la construction attend la fusion du lot 1 de F-0003 (#340), les deux touchant les hooks | ikoro-labs, même demande | sans objet |
+| 2026-11-28 | Le cadrage s'écrit tout de suite ; la construction attend la fusion du lot 1 de F-0003 (#340), les deux touchant les hooks. Attente levée pour toute la feature le 2026-11-30 | ikoro-labs, même demande | sans objet |
 | 2026-11-28 | L'audit du second plugin de l'humain vit hors de ce dépôt ; rien ici ne le nomme ni ne décrit son contenu | ikoro-labs, même demande | sans objet |
-| 2026-11-28 | Q1 : une feature, deux lots, un point de décision entre eux, une issue (#395) ; lot A d'abord | `forge:product-owner` (P2) | tour 1 |
+| 2026-11-28 | Q1, ordre révisé le 2026-11-30 : une feature, deux lots, un point de décision entre eux, une issue (#395) ; lot A d'abord | `forge:product-owner` (P2) | tour 1 |
 | 2026-11-28 | Q3 : parité pour la chaîne des features, le coder, `forge:qc`, les décideurs et tous les gardes ; passation, audit des jetons et évaluations propres à Claude Code (section 2) | `forge:product-owner` (P3, P1) | tour 1 |
-| 2026-11-28 | Q4 : l'ordre posé par l'humain est gardé : toute la construction attend la fusion du lot 1 de F-0003, y compris ce qui ne touche pas les hooks | `forge:staff-engineer` (T2) | tour 1 |
+| 2026-11-28 | Q4, levée le 2026-11-30 : l'ordre posé par l'humain est gardé : toute la construction attend la fusion du lot 1 de F-0003, y compris ce qui ne touche pas les hooks | `forge:staff-engineer` (T2) | tour 1 |
 | 2026-11-28 | Q5 : un fichier de hooks par adaptateur ; au lot A, `hooks/hooks.json` inchangé ; pas de manifeste racine sans valeur Codex explicite | `forge:staff-engineer` (T5, fusion H1) | tour 1 |
 | 2026-11-28 | Q6 : l'outil passé en argument `--outil` dans la commande du hook ; sans argument, Claude Code | `forge:staff-engineer` (T2) | tour 1 |
 | 2026-11-28 | Q7 : charge illisible vaut refus pour un garde ; `guard_ticket_budget.py` s'aligne | `forge:staff-engineer` (T2) | tour 1 |
 | 2026-11-28 | Q8 : substitution de Claude Code gardée ; Codex à sonder ; repli par copie produite | `forge:staff-engineer` (T2) | tour 1 |
 | 2026-11-28 | Q9 : en-têtes des rôles produits depuis une table ; Claude Code identique octet pour octet | `forge:staff-engineer` (T2) | tour 1 |
-| 2026-11-28 | Q10 : une clé de modèle par outil dans `usine.md` | `forge:staff-engineer` (T4) | tour 1 |
+| 2026-11-28 | Q10, révisée par EXI-17 : une clé de modèle par outil dans `usine.md` | `forge:staff-engineer` (T4) | tour 1 |
 | 2026-11-28 | Q11 : serveur MCP hors périmètre | `forge:staff-engineer` (T2) | tour 1 |
 | 2026-11-28 | Q12 : coeur en place sous `plugins/forge/`, `skills/` à la racine du plugin, adaptateurs sous `plugins/forge/adapters/<outil>/`, manifeste racine sans `version` | `forge:staff-engineer` (T2) | tour 1 |
 | 2026-11-28 | Q13 : un `AGENTS.md` commun, un `CLAUDE.md` qui importe `@AGENTS.md`, sans lien symbolique ; ce dépôt garde son `CLAUDE.md` | `forge:product-owner` (P1) | tour 1 |
-| 2026-11-28 | Q2 : la recommandation du tour 1 est remplacée par le choix de l'humain : des plugins aussi indépendants de l'outil que possible ; lot B, Codex puis Google Antigravity ; lot C, les modèles à poids ouverts par un seul agent de terminal ouvert, pas un adaptateur par modèle | ikoro-labs, relayé par sa session de pilotage | tour 2 |
-| 2026-11-28 | Q14, en partie : un accès à Codex d'un mois, facturé sur l'abonnement, sans clé d'API | ikoro-labs, relayé par sa session de pilotage (#395) | tour 2 |
-| 2026-11-28 | Q15 : Antigravity sondé d'abord, gardes inconnues jusqu'à la sonde, repli sans gardes ; jamais parité complète | `forge:staff-engineer` (T2) | tour 2 |
+| 2026-11-28 | Q2 : la recommandation du tour 1 est remplacée par le choix de l'humain : des plugins aussi indépendants de l'outil que possible ; lot B, Codex puis Google Antigravity (Kimi ajouté le 2026-11-30) ; lot C, les modèles à poids ouverts par un seul agent de terminal ouvert, pas un adaptateur par modèle | ikoro-labs, relayé par sa session de pilotage | tour 2 |
+| 2026-11-28 | Q15, repli révisé le 2026-11-30 : Antigravity sondé d'abord, gardes inconnues jusqu'à la sonde, repli sans gardes ; jamais parité complète | `forge:staff-engineer` (T2) | tour 2 |
 | 2026-11-28 | Q16 : lot C sur Codex CLI avec un fournisseur à poids ouverts ; repli Qwen Code puis OpenCode ; herdr hors cible | `forge:staff-engineer` (T2 ; fusion H1) | tour 2 |
-| 2026-11-30 | Q1 révise la décision du 2026-11-28, tour 1 : un premier incrément du lot B, limité à un agent de code sous Codex, précède le lot A ; le reste suit. La cible est un agent de code qui tourne sous Codex avant le 2026-12-28, sans date garantie. La forme « deux lots, un point de décision » avait déjà été remplacée par Q2. Cette réponse laissait Q4 inchangée ; la réponse ultérieure du même jour (#395, commentaire 7277980264) lève son attente pour EXI-15 seul | ikoro-labs, réponses relayées par sa session de pilotage, #395, commentaire 7276412805 | sans objet |
+| 2026-11-30 | Q1 révise la décision du 2026-11-28, tour 1 : un premier incrément du lot B, limité à un agent de code sous Codex, précède le lot A ; le reste suit. La cible est un agent de code qui tourne sous Codex avant le 2026-12-28, sans date garantie. La forme « deux lots, un point de décision » avait déjà été remplacée par Q2 | ikoro-labs, réponses relayées par sa session de pilotage, #395, commentaire 7276412805 | sans objet |
 | 2026-11-30 | Q14 : la connexion Codex présente sur le poste est le compte à un mois d'accès ; `codex` est dans le `PATH` depuis cette date et `codex --version` ainsi que `codex login status` ont été lancés ; la suite de l'accès après le 2026-12-28 sera décidée au vu de l'essai | ikoro-labs, réponses relayées par sa session de pilotage, #395, commentaire 7276412805 | sans objet |
+| 2026-11-30 | L'attente de Q4 est levée pour le premier incrément EXI-15, avant de l'être pour toute la feature (ligne suivante) | ikoro-labs, réponse relayée par sa session de pilotage, #395, commentaire 7277980264 | sans objet |
+| 2026-11-30 | Le premier incrément s'étend à Kimi (EXI-16) ; l'ordre Codex puis Kimi est proposé par défaut | ikoro-labs pour l'incrément, session pour l'ordre | séance du 2026-11-30 |
 | 2026-11-30 | Q17 : Ollama sur le poste pour la sonde, plus tard | ikoro-labs, réponse relayée par sa session de pilotage, #395, commentaire 7276412805 | sans objet |
-| 2026-11-30 | L'attente de Q4 est levée pour le premier incrément EXI-15 seulement. Le reste de la construction attend toujours la fusion du lot 1 de F-0003. Les gardes de cet incrément ne sont pas décidés par cette réponse et sont traités par la spec | ikoro-labs, réponse relayée par sa session de pilotage, #395, commentaire 7277980264 | sans objet |
+| 2026-11-30 | Q4 est levée pour toute F-0004 : aucune attente de F-0003. Recommandé avec la question, et repris ici : qui change les gardes pour F-0004 porte aussi #402 / PR #467 | ikoro-labs, #395, commentaire 7281702803 | séance du 2026-11-30 |
+| 2026-11-30 | Gardes exigés, voie sans gardes écartée ; révise aussi le repli sans gardes de Q15 | ikoro-labs | séance du 2026-11-30 |
+| 2026-11-30 | Kimi Code visé, mêmes critères que Codex ; aucun essai avant accès | ikoro-labs | séance du 2026-11-30 |
+| 2026-11-30 | EXI-17 révise Q10 : défauts de modèles par niveau, remplaçables dans `usine.md` | ikoro-labs pour la demande, session pour les défauts | séance du 2026-11-30 |
 
 Les réponses de la séance `seances/2026-11-28-ikoro-labs-cadrage.md`, tour 1, sont reportées ci-dessus.
 Réponses humaines du 2026-11-30 relayées par la session de pilotage : #395, commentaire 7276412805.
@@ -231,20 +242,23 @@ https://developers.openai.com/codex/plugins/build.md, https://code.claude.com/do
 https://code.claude.com/docs/en/memory.
 
 Aucun point ouvert n'est réservé à l'humain depuis le 2026-11-30. Les choix techniques que les réponses
-ne tranchent pas, notamment les gardes du premier incrément, restent à la spec.
+ne tranchent pas, notamment les preuves des gardes du premier incrément, restent à la spec.
 
 ## 8. Critères d'arrêt
 
-Dates proposées par la session, amendées pour l'ordre décidé le 2026-11-30.
+Dates historiques proposées par la session, non garanties. Décisions par défaut : Codex puis Kimi,
+pour éprouver un adaptateur à la fois ; modèles selon la table de la spec, issus des notes de
+pilotage. Le relecteur peut inverser l'ordre ou remplacer les modèles dans `usine.md`, sans réduire
+les preuves. Le reste de l'ordre est inchangé.
 
 | Vérification | Condition de poursuite | Si non atteinte |
 |---|---|---|
 | 2026-12-05 | Cadrage accepté après revue normale | Reporter les dates d'autant, sur l'issue de suivi |
-| Fusion du lot 1 de F-0003, au plus tôt 2026-12-12 | La spec et la construction hors EXI-15 s'écrivent sur la tête de `main` qui le porte | Attendre pour le reste ; EXI-15 suit sa ligne dédiée |
-| 2026-12-19, sonde Codex, avant la fin de l'accès | Sur une vraie installation de Codex : les hooks d'un plugin se chargent, des charges réelles sont capturées pour chaque garde, y compris sous `codex exec` avec un fournisseur à poids ouverts (lot C) | Adaptateur Codex sans gardes documenté ; lot C sur le repli (Q16) |
-| 2026-12-28, premier incrément (date visée, non garantie) | Avant cette date, un ticket d'essai mené sous Codex jusqu'à une PR en brouillon (borne proposée par la session) ; la spec fixe les gardes et le protocole | Arrêter l'incrément à l'état atteint, consigner l'écart sur l'issue de suivi et décider de la suite de l'accès au vu de l'essai (Q14) |
+| 2026-12-19, sonde Codex, avant la fin de l'accès | Sur une vraie installation de Codex : les hooks d'un plugin se chargent, des charges réelles sont capturées pour chaque garde, y compris sous `codex exec` avec un fournisseur à poids ouverts (lot C) | Essai Codex bloqué ; lot C sur le repli avec ses propres preuves (Q16) |
+| 2026-12-28, premier incrément (date visée, non garantie) | Avant cette date, un ticket d'essai mené sous Codex jusqu'à une PR en brouillon (borne proposée par la session) ; gardes et protocole de la spec exigés ; Kimi suit sans date avant accès | Consigner l'état atteint et l'écart sur l'issue de suivi, sans réduire les critères, et décider de la suite de l'accès au vu de l'essai (Q14) |
+| Après accès Kimi, sans date | Mêmes critères et preuves séparées que Codex, dont garde planté et trop lent ; résultat réel des sondes consigné | Aucun essai Kimi si une preuve manque ou contredit le refus exigé |
 | 2027-01-15 | Lot A fusionné ; aucune attente de test changée ; essai de bout en bout sous Claude Code qui passe | Garder ce qui est fusionné ; le reste se commente sur l'issue de suivi |
-| 2027-01-22, sonde Antigravity | Sur une vraie installation : un garde refuse par `decision: deny`, un garde planté refuse aussi, les hooks tournent dans un sous-agent et sous `agy -p` | Adaptateur Antigravity sans gardes documenté (Q15) |
+| 2027-01-22, sonde Antigravity | Sur une vraie installation : un garde refuse par `decision: deny`, un garde planté refuse aussi, les hooks tournent dans un sous-agent et sous `agy -p` | Essai bloqué, adaptateur non éprouvé (Q15 révisée) |
 | 2027-02-26 | Lot B fusionné ; essai de bout en bout sous Codex qui passe, défaut planté refusé | Clore sur ce qui a tenu ; l'adaptateur Codex reste marqué non éprouvé |
 | 2027-03-26 | Lot C fusionné ; essai de bout en bout sous Codex CLI avec un modèle à poids ouverts, défaut planté refusé | Clore sur ce qui a tenu ; l'adaptateur du lot C reste marqué non éprouvé |
 
