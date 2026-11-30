@@ -1488,7 +1488,12 @@ def grant_keys(directory: Path | str) -> GrantKeys | str | None:
             f"la clé `{GRANT_KEY}` ne compte que dans {GUARD_PATH.as_posix()} lu sur origin/main,"
             f" illisible ici ({why})"
         )
-    config = parse_usine(shown.text)
+    return grant_keys_in(shown.text)
+
+
+def grant_keys_in(guard: str) -> GrantKeys | str | None:
+    """`grant_keys` of the text of a guard file, wherever it was read."""
+    config = parse_usine(guard)
     lines = config.get(GRANT_KEY, [])
     if not lines:
         return None

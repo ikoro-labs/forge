@@ -3,7 +3,8 @@
 `gh` is the boundary: `shutil.which("gh")` answers the interpreter running this suite, which then runs
 the script `pr` or `api` of the project's folder. Both read and write one JSON file, the state of the
 PR on GitHub, and log each call with the token it was given. The command of the key `agent-token-command`
-and the click command of `merge-grant` are real processes too. Nothing here reaches GitHub, and `HOME`
+and the click command of `merge-grant` are real processes too. The `main` of GitHub is `state["main"]`,
+served as a tarball: at first the files of the project's `origin/main`. Nothing here reaches GitHub, and `HOME`
 is a temporary folder (`test_usine_guard_file.project`).
 """
 
@@ -31,7 +32,7 @@ OUTPUT_MARKER = "CLICK-OUTPUT-MARKER"
 PROTECTED_FILE = "plugins/app/hooks/guard_pay.py"
 
 COMMON = """
-import json, os, sys
+import io, json, os, sys, tarfile
 from pathlib import Path
 folder = Path({folder!r})
 state = json.loads((folder / "state.json").read_text(encoding="utf-8"))
@@ -77,7 +78,15 @@ path = endpoint.split("?")[0]
 fields = dict(args[i + 1].split("=", 1) for i, word in enumerate(args) if word == "-f")
 if any(part in path for part in state["down"]):
     sys.exit(1)
-if "/commits/" in path and path.endswith("/statuses"):
+if "/tarball/" in path:
+    # The branch `main` as GitHub holds it: a gzipped tar under one top folder.
+    with tarfile.open(fileobj=sys.stdout.buffer, mode="w:gz") as archive:
+        for name, text in state["main"].items():
+            data = text.encode("utf-8")
+            member = tarfile.TarInfo("acme-shop-0000000/" + name)
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+elif "/commits/" in path and path.endswith("/statuses"):
     sha = path.split("/")[-2]
     print(json.dumps([status for status in reversed(state["statuses"]) if status["sha"] == sha]))
 elif "/statuses/" in path:
@@ -150,6 +159,10 @@ class World:
         found = [json.loads(line) for line in text.splitlines()]
         return [call for call in found if program in (None, call["program"])]
 
+    def on_github_main(self, files: Mapping[str, str]) -> None:
+        """Add or replace files of the branch `main` as GitHub holds it."""
+        self.change(main={**self.state()["main"], **files})
+
     def posts(self) -> list[list[str]]:
         """The `gh api` calls that post a status."""
         return [call["args"] for call in self.calls("api") if "POST" in call["args"]]
@@ -186,16 +199,17 @@ def world(
         free = entry("merge-method", "merge") + "".join(entry(key, value) for key, value in (in_usine or {}).items())
         # Without a guard file on `origin/main`, every key is read in the working tree's `usine.md`.
         files = {USINE: free, GUARD_PATH: guard} if guard_on_main else {USINE: free + guard}
-        with project(files) as where, _github(where, folder) as github:
+        main = {Path(path).as_posix(): text for path, text in files.items()}
+        with project(files) as where, _github(where, folder, main) as github:
             yield github
 
 
 @contextmanager
-def _github(where: Path, folder: Path) -> Iterator[World]:
+def _github(where: Path, folder: Path, main: dict[str, str]) -> Iterator[World]:
     state = {
         "state": "OPEN", "head": HEAD, "body": "Closes #5", "files": [PROTECTED_FILE, "README.md"],
         "comments": [comment(verdict())], "statuses": [], "merged": None, "poster": AGENT,
-        "clicks": [["12", HEAD]], "click_exit": None, "checks_exit": 0, "merge_exit": 0, "down": [],
+        "clicks": [["12", HEAD]], "click_exit": None, "checks_exit": 0, "merge_exit": 0, "down": [], "main": main,
     }
     (folder / "state.json").write_text(json.dumps(state), encoding="utf-8")
     common = COMMON.format(folder=str(folder))

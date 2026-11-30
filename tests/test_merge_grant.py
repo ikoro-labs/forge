@@ -6,6 +6,7 @@
 import io
 import json
 import os
+import sys
 import time
 import unittest
 from contextlib import redirect_stdout
@@ -121,7 +122,7 @@ class AVerifiedClick(unittest.TestCase):
             self.assertEqual((code, out), (0, f"GRANTED : statut `human-click` posé sur {HEAD}, PR #12 fusionnée"))
             self.assertEqual([call["args"] for call in github.calls("click")], [["12", HEAD]])
             [post] = github.posts()
-            self.assertEqual(post[:4], ["-X", "POST", "repos/{owner}/{repo}/statuses/" + HEAD, "-f"])
+            self.assertEqual(post[:4], ["-X", "POST", "repos/acme/shop/statuses/" + HEAD, "-f"])
             self.assertEqual(github.state()["statuses"], [grant_world.status()])
             [merge] = merges(github)
             self.assertEqual(merge[:5], ["merge", "12", "--merge", "--match-head-commit", HEAD])
@@ -134,14 +135,13 @@ class AVerifiedClick(unittest.TestCase):
         """F-0003 A17: the declared method; a rebase takes no body; no method, no merge."""
         for method, expected in (("squash", ["--squash", True]), ("rebase", ["--rebase", False])):
             with self.subTest(method=method), grant_world.world() as github:
-                usine = github.project / "docs" / "agents" / "usine.md"
-                usine.write_text(f"- `merge-method` : `{method}`\n", encoding="utf-8")
+                github.on_github_main({"docs/agents/usine.md": f"- `merge-method` : `{method}`\n"})
                 code, out = run(github)
                 self.assertEqual(code, 0, out)
                 [merge] = merges(github)
                 self.assertEqual([merge[2], "--body" in merge], expected)
         with grant_world.world() as github:
-            (github.project / "docs" / "agents" / "usine.md").write_text("", encoding="utf-8")
+            github.on_github_main({"docs/agents/usine.md": ""})
             code, out = run(github)
             self.assertEqual(
                 (code, out), (1, "NOT RUN : statut posé, fusion non faite : la clé `merge-method` ne nomme pas une méthode")
@@ -196,6 +196,60 @@ class AVerifiedClick(unittest.TestCase):
                 for secret in (APP_TOKEN, grant_world.HUMAN_TOKEN, grant_world.OUTPUT_MARKER, "click.py"):
                     self.assertNotIn(secret, written)
                 self.assertEqual(traces(), [{"event": "merge-grant", "pr": 12, "sha": HEAD, "outcome": word}])
+
+
+class FromTheMainOfGitHub(unittest.TestCase):
+    """The directory the script is given proves nothing: its refs and its files are the caller's."""
+
+    GUARD = "docs/agents/usine-gardes.md"
+
+    def assert_no_success(self, github: grant_world.World) -> None:
+        self.assertEqual(github.posts(), [])
+        self.assertEqual(merges(github), [])
+
+    def test_a23_keys_that_only_the_callers_directory_declares_grant_nothing(self) -> None:
+        """F-0003 A23: a clone whose `origin/main` declares the key, a project whose `main` does not."""
+        with grant_world.world() as github:
+            lines = github.state()["main"][self.GUARD].splitlines(keepends=True)
+            github.on_github_main({self.GUARD: "".join(line for line in lines if "`merge-grant`" not in line)})
+            code, out = run(github)
+            self.assert_no_success(github)
+            self.assertEqual(github.calls("click"), [])
+            self.assertEqual(traces(), [])
+        self.assertEqual((code, out), (0, "sans objet (clé `merge-grant` absente de `main` sur acme/shop)"))
+
+    def test_a18_a_click_command_that_main_does_not_declare_is_never_run(self) -> None:
+        """F-0003 A18: the caller's key names a command that says yes, the key of `main` another one."""
+        with grant_world.world() as github:
+            guard = github.state()["main"][self.GUARD]
+            github.on_github_main({self.GUARD: guard.replace("{pr} {sha}", "{sha} {pr}")})
+            code, out = run(github)
+            self.assert_no_success(github)
+            self.assertEqual(github.calls("click"), [])
+        self.assertEqual(code, 1)
+        self.assertIn("NOT RUN : les clés de ce dossier ne sont pas celles de `main` sur acme/shop :", out)
+
+    def test_a18_the_click_command_runs_the_files_of_main_never_those_of_the_working_tree(self) -> None:
+        """F-0003 A18: a relative command: a branch or an agent that makes its file exit 0 gets nothing."""
+        key = {"merge-grant": [f'human-click | "{sys.executable}" scripts/click.py {{pr}} {{sha}}']}
+        for on_main, in_tree, word in ((1, 0, "WAITING"), (0, 1, "GRANTED")):
+            with self.subTest(word), grant_world.world(key) as github:
+                github.on_github_main({"scripts/click.py": f"raise SystemExit({on_main})\n"})
+                script = github.project / "scripts" / "click.py"
+                script.parent.mkdir(exist_ok=True)
+                script.write_text(f"raise SystemExit({in_tree})\n", encoding="utf-8")
+                code, out = run(github)
+                self.assertEqual((code, out.split()[0]), (0, word), out)
+                self.assertEqual(len(github.posts()), int(word == "GRANTED"))
+
+    def test_a20_a_main_that_cannot_be_read_on_github_is_not_run(self) -> None:
+        """F-0003 A20: no copy of `main`, no command run and no `success`."""
+        with grant_world.world() as github:
+            github.change(down=["/tarball/"])
+            code, out = run(github)
+            self.assert_no_success(github)
+            self.assertEqual(github.calls("click"), [])
+        self.assertEqual((code, out), (1, "NOT RUN : la branche `main` de acme/shop est illisible sur GitHub"))
 
 
 class TheSkillAndThePage(unittest.TestCase):
