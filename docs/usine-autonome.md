@@ -523,8 +523,8 @@ Sans `zones` ou sans `zone-command`, aucune étiquette n'est posée, `gh` n'est 
 ligne répétée de `zone-command` fait échouer le script (code 2), parce qu'une commande ne se choisit pas entre deux.
 
 Aucun script que la CI ou `forge:qc-gate` lance ne lit une étiquette `zone:` (`tests/test_zone_label_unread.py`) :
-une étiquette libre, que tout agent peut poser, n'ouvre ni ne ferme aucune porte. Ce dépôt ne déclare pas les deux
-clés.
+une étiquette libre, que tout agent peut poser, n'ouvre ni ne ferme aucune porte. Ce dépôt déclare les deux
+clés dans `docs/agents/usine.md`.
 
 Ce qui a été essayé : le script et la commande réelle (`python -c ...`, écrite dans la clé) tournent sous Linux,
 avec un `gh` simulé ; aucune étiquette n'a été posée sur un vrai dépôt, et le répartiteur qui lirait `zones` n'existe
