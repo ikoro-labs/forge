@@ -9,9 +9,9 @@ import tempfile
 import unittest
 from unittest import mock
 
-import guard_coder
-import guard_readonly
 import support  # noqa: F401  met les hooks sur le chemin d'import
+from guard_coder import refusal as coder_refusal
+from guard_readonly import refusal as readonly_refusal
 
 SCRIPT = '"${CLAUDE_PLUGIN_ROOT}/scripts/merge_grant.py"'
 RUNS = (
@@ -42,17 +42,17 @@ class TheCoder(unittest.TestCase):
         """F-0003 A18: a coder that runs the script would post the status and merge its own PR."""
         for command in RUNS:
             with self.subTest(command=command):
-                reason = guard_coder.refusal("Bash", {"command": command})
+                reason = coder_refusal("Bash", {"command": command})
                 self.assertIn("`merge_grant.py` merges", reason or "")
         for command in (*READS, *WORK):
             with self.subTest(command=command):
-                self.assertIsNone(guard_coder.refusal("Bash", {"command": command}))
+                self.assertIsNone(coder_refusal("Bash", {"command": command}))
 
 
 class TheGateAndTheJudges(unittest.TestCase):
     def refused(self, agent: str, command: str, project: str) -> str | None:
         event: dict[str, object] = {"agent_type": agent, "tool_name": "Bash", "tool_input": {"command": command}, "cwd": project}
-        return guard_readonly.refusal(event)
+        return readonly_refusal(event)
 
     def test_a18_the_gate_and_the_judges_never_run_the_merge_grant(self) -> None:
         """F-0003 A18: they never write to GitHub, through this script neither, whatever prefix the
