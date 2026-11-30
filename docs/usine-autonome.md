@@ -827,7 +827,17 @@ clic un statut de commit posé sur la tête cliquée.
 uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/scripts/merge_grant.py" <projet> <pr>
 ```
 
-`guard_coder` et `guard_readonly` refusent ce script au coder, à `forge:qc-gate` et aux juges.
+Au coder (`guard_coder`), à `forge:qc-gate`, aux juges et aux décideurs (`guard_readonly`), une commande qui
+nomme le script est refusée, sauf si elle ne fait que le lire. Elle le nomme quand un de ses mots, n'importe où
+dans le texte, heredoc et script entre guillemets compris, est le fichier (`merge_grant.py`, sous tout dossier)
+ou le module (`merge_grant`, `-mmerge_grant`) ; `test_merge_grant.py` est un autre fichier. Elle ne fait que le
+lire quand elle ne porte aucune apostrophe inverse et que chacune de ses commandes simples ne fait que poser une
+variable ou lance `git`, `gh`, un lint ou un formateur (`ruff`, `mypy`, `black`..., pas `claude`) ou une commande
+qui ne lance aucun fichier (`cat`, `grep`, `head`, `diff`, `echo`, `cd`...). Tout le reste vaut un lancement : un
+lanceur (`uv run`, `timeout`), un interpréteur, un shell, `cp`, `find`, `sed`, quoi qu'il reçoive. Un lint
+du fichier par `uv run` est donc refusé ; celui du dossier ne nomme pas le fichier et passe. Ce qui passe : un
+nom que le shell construit (motif, variable, substitution), un fichier qui lance ou importe le script, une copie
+lancée par une autre commande.
 
 Dans l'ordre : le jeton d'installation ; la PR ouverte et son dépôt ; la copie de `main` ; un fichier de la PR sous un
 chemin protégé ; le dernier verdict posté par `agent-login`, qui doit être un ACCEPT de la tête ; la commande de la
@@ -874,8 +884,9 @@ sortie. Un numéro qui n'est pas un entier rend `NOT RUN` sans ligne de trace, e
 - `merge_grant.py` et la commande du clic tournent dans l'environnement de l'agent qui les lance (`PATH`, `HOME`,
   variables), depuis les fichiers du plugin de son poste : un agent qui les change, ou qui lance sa propre copie,
   n'est pas arrêté.
-- Le refus du script lit les mots de la commande : un fichier renommé ou un code qui l'importe passe. Un sous-agent
-  autre que le coder, `forge:qc-gate` et les juges n'est pas refusé.
+- Le refus du script lit les mots de la commande : un nom que le shell construit, un fichier qui lance ou
+  importe le script, une copie lancée par une autre commande passent. Un sous-agent autre que le coder,
+  `forge:qc-gate`, les juges et les décideurs n'est pas refusé.
 - `guard_git` lit les clés sur la référence `origin/main` locale, comme toute clé protégée : un agent qui réécrit cette
   référence change ce que le garde lit.
 - La copie de `main` ne vaut que ce que vaut la protection de cette branche sur GitHub. Un fichier de la commande du

@@ -4,7 +4,8 @@ Plugin hooks run for every agent, so this one first reads `agent_type` and lets 
 agent through. For the coder, it refuses, with the reason on stderr and exit code 2:
 
 - `gh pr merge` and `gh pr review`: qc judges and merges, through two agents the coder cannot
-  launch; `scripts/merge_grant.py`, which merges too, is refused the same way (`runs_merge_grant`);
+  launch; `scripts/merge_grant.py`, which merges too, is refused the same way: a command that names
+  it is refused unless it only reads it (`may_run_merge_grant`);
 - `gh issue close` and `gh issue edit`: the ticket's state, labels and assignees are
   `/forge:feature-build`'s, which is how it tells its claim from a human's (`agent-claimed`);
 - the qc skill, under its plugin name `forge:qc` as under a bare `qc`, which the coder would
@@ -91,10 +92,14 @@ REFUSED_REVIEW = (
 
 BOUNDED_RUN = "bounded_run.py"
 # The script that merges a protected PR on a verified click: `forge:qc` runs it, no guarded agent.
-GRANT_SCRIPT = "merge_grant.py"
+# A word names it as a file (`merge_grant.py`, `x/merge_grant.pyc`) or as a module (`merge_grant`,
+# `-mmerge_grant`, `scripts.merge_grant`); `test_merge_grant.py` is another file.
+GRANT_NAME = re.compile(r"(?:^|[/\\=.:]|^-[a-z]*m)merge_grant(?![a-z0-9_])")
+GRANT_WORD_SPLIT = re.compile(r"[\s;&|()<>'\"`${},]+")
 REFUSED_GRANT = (
     "`merge_grant.py` merges: forge:qc runs it, never the coder, whose own PR it could merge, nor a"
-    " judge, which never writes to GitHub"
+    " judge, which never writes to GitHub; a command that names it may only read it (git, gh, a lint,"
+    " a reader such as `cat` or `grep`)"
 )
 # The programs that start a suite on their own, the modules `-m` starts, and the programs that only
 # launch another one (`uv run pytest`, `timeout 900 pytest`, `python -m unittest`).
@@ -113,6 +118,14 @@ CHECKS = frozenset(
     {"ruff", "mypy", "pyright", "flake8", "pylint", "black", "isort", "eslint", "prettier", "tsc"}
     | {"biome", "claude"}
 )
+# The programs a command that names `merge_grant.py` may run: each reads a file and starts none. The
+# lints, but not `claude`, which runs what it is asked; a word that only sets a variable runs nothing.
+GRANT_READERS = (
+    frozenset({"", "git", "gh", "cd", "pwd", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg"})
+    | {"ls", "diff", "cmp", "nl", "cut", "sort", "uniq", "echo", "printf", "true", "false", "test", "["}
+    | (CHECKS - {"claude"})
+)
+ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 PLACEHOLDER = re.compile(r"\{[^}]*\}")
 SUITE_KEYS = ("ci-replay", "red-replay")
 BOUNDED_FORM = (
@@ -381,41 +394,30 @@ def _suite_refusal(command: str, config: Mapping[str, list[str]] | None) -> str 
     return None
 
 
-def _starts_grant(words: list[str], direct: bool) -> bool:
-    """Whether the first script or module this command starts is `merge_grant.py`. Behind
-    `bounded_run.py --`, the command it wraps is judged. A lint of the file starts nothing."""
-    names = [_program(word) for word in words]
-    if not names:
-        return False
-    if names[0] == GRANT_SCRIPT:
-        return direct  # behind a `--`, a bare file name is an operand (a path of a diff)
-    if names[0] not in LAUNCHERS and not PYTHON.fullmatch(names[0]):
-        return False
-    for index, name in enumerate(names[1:], start=1):
-        if words[index - 1] == "-m":
-            return name == GRANT_SCRIPT.removesuffix(".py")
-        if name == BOUNDED_RUN and "--" in words[index:]:
-            return _starts_grant(words[words.index("--", index) + 1 :], direct)
-        if name.endswith(".py"):
-            return name == GRANT_SCRIPT and not any(before in CHECKS for before in names[:index])
-    return False
+def _first_program(words: list[str]) -> str:
+    """The program a simple command starts, behind the reserved words and the assignments; "" for none."""
+    words = after_keywords(words)
+    while words and ASSIGNMENT.match(words[0]):
+        words = words[1:]
+    return _program(words[0]) if words else ""
 
 
-def runs_merge_grant(command: str) -> bool:
-    """Whether a part of `command` starts `merge_grant.py`: directly, through a launcher or in the
-    script of a shell. As the rest of these guards, it reads the command's words: a copy of the file
-    under another name, or code that imports it, passes."""
-    for item in _commands(command):
-        if not isinstance(item, list):
-            continue
-        for part, direct in [(item, True), *((behind, False) for behind in behind_dashes(item))]:
-            seen = looked_through(after_keywords(part), "")
-            if seen.script is not None:
-                if runs_merge_grant(seen.script):
-                    return True
-            elif _starts_grant(seen.words, direct):
-                return True
-    return False
+def may_run_merge_grant(command: str) -> bool:
+    """Whether `command` may start `merge_grant.py`: one of its words names the script (`GRANT_NAME`),
+    anywhere in the text, heredoc bodies and quoted scripts included, and the command does not only
+    read. It only reads when it holds no backtick and each of its simple commands starts a program of
+    `GRANT_READERS`. What the guard cannot read as a read counts as a run: a launcher (`uv run`,
+    `timeout`), an interpreter, a shell or a wrapper, whatever it is given.
+
+    A name the shell builds (a pattern, a variable, a substitution) is not read, nor is a file that
+    runs or imports the script, nor a copy run by another command."""
+    if not any(GRANT_NAME.search(word) for word in GRANT_WORD_SPLIT.split(command.lower())):
+        return False
+    if "`" in command:
+        return True
+    return any(
+        _first_program(item) not in GRANT_READERS for item in _commands(command) if isinstance(item, list)
+    )
 
 
 def _git_commands(command: str, cwd: str | None, root: str | None) -> str | None:
@@ -499,7 +501,7 @@ def refusal(
         if isinstance(item, list) and (act := gh_act(item)) is not None:
             if reason := REFUSED_GH.get(act[:2]):
                 return reason
-    if runs_merge_grant(command):
+    if may_run_merge_grant(command):
         return REFUSED_GRANT
     if reason := _suite_refusal(command, config):
         return reason
