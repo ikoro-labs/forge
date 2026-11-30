@@ -33,8 +33,10 @@ def hook(github: World, command: str = MERGE) -> tuple[int, str]:
 
 
 class TheStatusOnTheHead(unittest.TestCase):
-    """Each refusal ends on its control: the same world, the one condition restored, and the merge
-    passes. The refusal is then due to that condition, not to a guard that refuses every merge."""
+    """Each refusal ends on its control: the same world, or the same world built anew when the refused
+    condition is a key, with that one condition restored (the key, the command, the state of the PR),
+    and the merge passes. The refusal is then due to that condition, not to a guard that refuses every
+    merge."""
 
     def assert_lifted(self, github: World, command: str = MERGE) -> None:
         github.change(statuses=[*github.state()["statuses"], status(github.state()["head"])])
@@ -94,6 +96,7 @@ class TheStatusOnTheHead(unittest.TestCase):
                 code, err = hook(github, command)
                 self.assertEqual(code, 2, err)
                 self.assertIn(f"--match-head-commit {HEAD}", err)
+                self.assertEqual(hook(github, MERGE), (0, ""))  # the pin restored
 
     def test_a22_the_status_lifts_nothing_for_another_form_of_merge(self) -> None:
         """F-0003 A22: `--admin`, `--auto`, a named repository and `gh api` stay the human's."""
@@ -157,11 +160,16 @@ class TheStatusOnTheHead(unittest.TestCase):
             code, err = hook(github)
             self.assertEqual(code, 2)
             self.assertIn("merge with checks not green", err)
+            github.change(checks_exit=0)
+            self.assertEqual(hook(github), (0, ""))
         with grant_world.world() as github:
-            github.change(statuses=[status()], files=["plugins/forge/hooks/guard_git.py"])
+            files = github.state()["files"]
+            github.change(statuses=[status()], files=[*files, "plugins/forge/hooks/guard_git.py"])
             code, err = hook(github)
             self.assertEqual(code, 2)
             self.assertIn("this PR changes the infra guard", err)
+            github.change(files=files)
+            self.assertEqual(hook(github), (0, ""))
 
 
 if __name__ == "__main__":
