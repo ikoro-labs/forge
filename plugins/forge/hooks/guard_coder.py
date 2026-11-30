@@ -4,7 +4,7 @@ Plugin hooks run for every agent, so this one first reads `agent_type` and lets 
 agent through. For the coder, it refuses, with the reason on stderr and exit code 2:
 
 - `gh pr merge` and `gh pr review`: qc judges and merges, through two agents the coder cannot
-  launch;
+  launch; `scripts/merge_grant.py`, which merges too, is refused the same way (`runs_merge_grant`);
 - `gh issue close` and `gh issue edit`: the ticket's state, labels and assignees are
   `/forge:feature-build`'s, which is how it tells its claim from a human's (`agent-claimed`);
 - the qc skill, under its plugin name `forge:qc` as under a bare `qc`, which the coder would
@@ -90,6 +90,12 @@ REFUSED_REVIEW = (
 )
 
 BOUNDED_RUN = "bounded_run.py"
+# The script that merges a protected PR on a verified click: `forge:qc` runs it, no guarded agent.
+GRANT_SCRIPT = "merge_grant.py"
+REFUSED_GRANT = (
+    "`merge_grant.py` merges: forge:qc runs it, never the coder, whose own PR it could merge, nor a"
+    " judge, which never writes to GitHub"
+)
 # The programs that start a suite on their own, the modules `-m` starts, and the programs that only
 # launch another one (`uv run pytest`, `timeout 900 pytest`, `python -m unittest`).
 SUITE_PROGRAMS = frozenset({"pytest", "py.test"})
@@ -375,6 +381,43 @@ def _suite_refusal(command: str, config: Mapping[str, list[str]] | None) -> str 
     return None
 
 
+def _starts_grant(words: list[str], direct: bool) -> bool:
+    """Whether the first script or module this command starts is `merge_grant.py`. Behind
+    `bounded_run.py --`, the command it wraps is judged. A lint of the file starts nothing."""
+    names = [_program(word) for word in words]
+    if not names:
+        return False
+    if names[0] == GRANT_SCRIPT:
+        return direct  # behind a `--`, a bare file name is an operand (a path of a diff)
+    if names[0] not in LAUNCHERS and not PYTHON.fullmatch(names[0]):
+        return False
+    for index, name in enumerate(names[1:], start=1):
+        if words[index - 1] == "-m":
+            return name == GRANT_SCRIPT.removesuffix(".py")
+        if name == BOUNDED_RUN and "--" in words[index:]:
+            return _starts_grant(words[words.index("--", index) + 1 :], direct)
+        if name.endswith(".py"):
+            return name == GRANT_SCRIPT and not any(before in CHECKS for before in names[:index])
+    return False
+
+
+def runs_merge_grant(command: str) -> bool:
+    """Whether a part of `command` starts `merge_grant.py`: directly, through a launcher or in the
+    script of a shell. As the rest of these guards, it reads the command's words: a copy of the file
+    under another name, or code that imports it, passes."""
+    for item in _commands(command):
+        if not isinstance(item, list):
+            continue
+        for part, direct in [(item, True), *((behind, False) for behind in behind_dashes(item))]:
+            seen = looked_through(after_keywords(part), "")
+            if seen.script is not None:
+                if runs_merge_grant(seen.script):
+                    return True
+            elif _starts_grant(seen.words, direct):
+                return True
+    return False
+
+
 def _git_commands(command: str, cwd: str | None, root: str | None) -> str | None:
     """Why a git command is refused: its act, or a directory outside `root` when `root` is known."""
     here = cwd
@@ -456,6 +499,8 @@ def refusal(
         if isinstance(item, list) and (act := gh_act(item)) is not None:
             if reason := REFUSED_GH.get(act[:2]):
                 return reason
+    if runs_merge_grant(command):
+        return REFUSED_GRANT
     if reason := _suite_refusal(command, config):
         return reason
     root = None
@@ -470,6 +515,7 @@ def refusal(
 # text this guard refuses with, never by the command. The first marker found wins.
 RULES = (
     ("`gh pr merge`: qc merges", "gh-pr-merge"),
+    ("`merge_grant.py` merges", "merge-grant-run"),
     ("`gh pr review`: qc judges", "gh-pr-review"),
     ("`gh issue close`", "gh-issue-close"),
     ("`gh issue edit`", "gh-issue-edit"),
