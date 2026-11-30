@@ -242,6 +242,20 @@ class FromTheMainOfGitHub(unittest.TestCase):
                 self.assertEqual((code, out.split()[0]), (0, word), out)
                 self.assertEqual(len(github.posts()), int(word == "GRANTED"))
 
+    def test_a22_autonomy_turned_off_on_github_main_merges_nothing(self) -> None:
+        """F-0003 A22: the caller's `origin/main` still says `agent-autonomy` `on`, so `guard_git` would let
+        the merge by; the `main` of GitHub no longer does: the status is posted, the PR is not merged."""
+        with grant_world.world() as github:
+            guard = github.state()["main"][self.GUARD]
+            github.on_github_main({self.GUARD: guard.replace("- `agent-autonomy` : `on`", "- `agent-autonomy` : `off`")})
+            self.assertNotEqual(github.state()["main"][self.GUARD], guard)
+            code, out = run(github)
+            self.assertEqual(merges(github), [])
+            self.assertEqual(len(github.posts()), 1)
+        self.assertEqual(
+            (code, out), (1, "NOT RUN : statut posé, fusion non faite : la clé `agent-autonomy` n'est pas `on` sur `main`")
+        )
+
     def test_a20_a_main_that_cannot_be_read_on_github_is_not_run(self) -> None:
         """F-0003 A20: no copy of `main`, no command run and no `success`."""
         with grant_world.world() as github:
