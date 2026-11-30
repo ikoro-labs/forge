@@ -703,6 +703,11 @@ coureur attend que le verrou porte son pid, lance `claude -p --agent forge:<déc
 lui donne que les trois lignes G5 entre `<<<DONNEES` et `DONNEES>>>` (chaque `<<<` et `>>>` est ôté, jusqu'à n'en plus
 rester), puis applique le verdict avec le délai qu'il lit lui-même sur `origin/main`.
 
+**La borne de dépense.** La commande du décideur porte `--max-budget-usd 5` (ticket ikoro-labs/forge#460) : le montant est
+écrit dans `dispatch.py`, aucune clé ne le change, et il vaut pour chaque lancement de décideur. La dépense de l'agent d'un
+ticket, elle, reste celle que le projet écrit dans `dispatch-command`. Un décideur qui sort avec un code non nul suit la règle
+ci-dessous : un rappel et `needs-your-attention`.
+
 **Écart à A58.** A58 fait lancer le décideur par le tick. Le tick lance un coureur détaché, qui lance le décideur puis applique
 son verdict : comme pour un agent, il n'attend pas un décideur qui peut durer jusqu'au délai de `run-limits`.
 
@@ -715,8 +720,9 @@ coureur **garde** son verrou, que le tick suivant trouve mort et règle par un r
 lancé, le code reste 0. `question_delay.apply` écrit la ligne `question` (A61) une fois GitHub d'accord, sans corps de commentaire.
 
 **Essayé, pas essayé.** Sous Linux, avec un `gh`, un lanceur et un décideur injectés, puis un faux `gh` et un faux `claude` sur le
-`PATH`. Pas essayé : un vrai `claude`, `forge:product-owner`, un vrai `gh`, Windows. Lacunes : un tick tué entre le lancement et
-l'écriture du pid laisse le coureur attendre en vain ; question, décision par défaut, agent, nouvelle question n'est pas borné.
+`PATH`. Pas essayé : un vrai `claude` (donc ce qu'il fait en atteignant la borne de dépense), `forge:product-owner`, un vrai `gh`,
+Windows. Lacunes : un tick tué entre le lancement et l'écriture du pid laisse le coureur attendre en vain ; question, décision
+par défaut, agent, nouvelle question n'est pas borné.
 
 ## Les agents en parallèle (ticket 9)
 

@@ -132,13 +132,22 @@ class Runner(ClaimCase):
             question = [line for line in self.trace() if line["event"] == "question"]
         self.assertEqual(Path(argv[1]).name, "bounded_run.py")
         self.assertEqual(argv[2:], ["--memory-mb", "2000", "--timeout", "300", "--", "claude", "-p", "--agent", "forge:staff-engineer",
-                                    "-n", "forge-dispatch-q-12", "--output-format", "json", argv[-1]])  # fmt: skip
+                                    "-n", "forge-dispatch-q-12", "--output-format", "json", "--max-budget-usd", "5", argv[-1]])  # fmt: skip
         self.assertEqual((cwd, env["CLAUDE_PROJECT_DIR"]), (root, str(root)))
         comments, labels = (gh.sent, gh.labels(12))
         self.assertTrue(comments[0].startswith("Décision (staff-engineer, P1) par défaut (question-default-delay)"), comments)
         self.assertIn("ready-for-agent", labels)
         self.assertNotIn("needs-info", labels)
         self.assertEqual([(line["item"], line["case"], line["action"]) for line in question], [(12, "P1", "post-default")])
+
+    def test_460_a1_the_command_that_starts_a_decider_bounds_its_spending_to_5_usd(self) -> None:
+        """F-0003 A58, #460 A1: the command that starts a decider carries `--max-budget-usd 5`, for either decider."""
+        for decider in ("staff-engineer", "product-owner"):
+            with self.subTest(decider):
+                argv = self.argv_for(comment(), decider=decider)
+                claude = argv[argv.index("--") + 1 :]  # what follows is the command `bounded_run` starts
+                self.assertEqual((claude[0], claude.count("--max-budget-usd")), ("claude", 1), claude)
+                self.assertEqual(claude[claude.index("--max-budget-usd") + 1], "5")
 
     def test_a58_the_delay_of_origin_main_rules_the_verdict_when_the_checkout_is_behind(self) -> None:
         """F-0003 A58 (letter a): the checkout lacks the key `origin/main` holds; the decision is posted, not skipped at every tick."""
