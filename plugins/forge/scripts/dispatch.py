@@ -35,7 +35,8 @@ alerted once its last activity on GitHub (the `updated_at` of the ticket and of 
 the next ticks and holds a relaunch. The alerts come after the launches and the questions.
 
 Then the tick has the oldest due question of an agent decided (part 8c, A58, A60 to A62), one per tick, under the lock
-`q-<n>` and no place: a detached `dispatch.py question` runs the decider under `run-limits`, then applies its verdict.
+`q-<n>` and no place: a detached `dispatch.py question` runs the decider under `run-limits` and a spending bound of
+5 USD, then applies its verdict.
 Last, the tick removes the worktree of each closed ticket that no agent holds, is clean and has its commit pushed
 (Q9); one that fails a condition stays, and an `ARBRE:` line says why.
 
@@ -115,6 +116,7 @@ AUTONOMY_KEY = "agent-autonomy"
 READY = "ready-for-agent"
 NEEDS_INFO = "needs-info"
 DECIDERS = ("staff-engineer", "product-owner")
+DECIDER_BUDGET_USD = "5"  # the most one run of a decider may spend (`--max-budget-usd`); no key sets it
 CLAIMED = "agent-claimed"
 WORKTREE_PREFIX = "forge-dispatch-"  # the agent's name and its worktree's: outside `agent-*`, which the cleanup of finished agents owns
 ZONE_LABEL = "zone:"
@@ -444,7 +446,7 @@ def decide(root: Path, number: int, decider: str, run: Runner, execute: Executor
         print(f"QUESTION: #{number} laissé : pas une seule question d'un agent à décider, ou le ticket n'attend plus")
         return DONE, False
     bound = [sys.executable, str(BOUNDED), "--memory-mb", str(memory), "--timeout", str(timeout), "--"]
-    argv = [*bound, "claude", "-p", "--agent", f"forge:{decider}", "-n", f"forge-dispatch-q-{number}", "--output-format", "json", prompt_of(number, asked[0], delay_text)]
+    argv = [*bound, "claude", "-p", "--agent", f"forge:{decider}", "-n", f"forge-dispatch-q-{number}", "--output-format", "json", "--max-budget-usd", DECIDER_BUDGET_USD, prompt_of(number, asked[0], delay_text)]
     try:
         try:
             code, printed = execute(argv, root, {**os.environ, "CLAUDE_PROJECT_DIR": str(root)})
