@@ -6,7 +6,10 @@ path flattened as the relay's counters flatten it. Fields: `ticket`, `pid`, `sta
 lock of a ticket (`claim`, with the pid of the tick, by `O_CREAT | O_EXCL`) and, once the agent runs, writes the
 agent's pid over it (`attach`); this module reads it, so that `handoff_header.other_sessions` can tell a
 dispatcher's agent from a session of the human, and a pinned agent (`forge:feature-build --ticket`) checks (`own`)
-and frees (`release`) its own lock, from the command line.
+and frees (`release`) its own lock, from the command line. Fields `kind` and `attempt` identify a persistent trial
+lock (`kind: trial`, with its attempt identifier); an ordinary dispatch lock defaults to `kind: dispatch`.
+The dispatcher treats a trial lock as occupied even after its owner dies. The launcher may call `recover_trial` only
+after proving no process from the attempt survives and reconciling all publication effects.
 
 A review of `forge:qc` takes the lock `review.json` of the same folder (`take_review`, held by the session's pid): one
 review at a time per project, whose turn a dead session frees like a dead agent's ticket. It names no ticket, so it
@@ -55,6 +58,8 @@ class Lock(NamedTuple):
     name: str
     zones: tuple[str, ...] = ()
     worktree: str = ""
+    kind: str = "dispatch"
+    attempt: str = ""
 
     @property
     def alive(self) -> bool:
@@ -69,16 +74,29 @@ def locks_dir(project: Path) -> Path:
     return handoff_trigger.state_dir() / "dispatch" / "locks" / name
 
 
+def _invalid_trial_metadata(fields: dict) -> bool:
+    if "attempt" in fields and fields.get("kind") != "trial":
+        return True
+    kind = fields.get("kind", "dispatch")
+    if kind not in ("dispatch", "trial"):
+        return True
+    zones = fields.get("zones")
+    return kind == "trial" and (not isinstance(zones, list) or any(not isinstance(zone, str) for zone in zones))
+
+
 def parse(raw: bytes) -> Lock | None:
     """The lock that `raw` holds, None when it cannot be read."""
     try:
         fields = json.loads(raw.decode("utf-8"))
         if not isinstance(fields, dict):
             return None  # valid JSON that is no object (`[]`, `1`, `"x"`, `null`) is no lock
+        if _invalid_trial_metadata(fields):
+            return None
         zones = fields.get("zones")
         return Lock(
             str(fields["ticket"]), int(fields["pid"]), str(fields.get("start") or ""), str(fields.get("name") or ""),
             tuple(str(zone) for zone in zones) if isinstance(zones, list) else (), str(fields.get("worktree") or ""),
+            str(fields.get("kind") or "dispatch"), str(fields.get("attempt") or ""),
         )  # fmt: skip
     except (ValueError, KeyError, TypeError):
         return None
@@ -109,11 +127,30 @@ def held(project: Path) -> list[Lock]:
 
 
 def zones_held(project: Path) -> set[str]:
-    """The zones the live locks of `project` hold (F-0003 C07): the `zones` of each readable lock whose process is alive.
+    """The zones held by live dispatch locks or any persistent trial lock.
 
-    A lock that cannot be read names no zone, as it names no pid for `held`: it holds a place (`occupied`), not a zone.
+    A legacy lock that cannot be read names no zone; it holds a place (`occupied`), not a zone.
+    Invalid trial metadata blocks all zone launches because its held zones cannot be trusted.
     """
-    return {zone for lock in held(project) for zone in lock.zones}
+    zones: set[str] = set()
+    for path in locks_dir(project).glob("*.json"):
+        if path.stem == REVIEW:
+            continue
+        try:
+            raw = _peek(path)
+        except OSError:
+            continue
+        lock = parse(raw)
+        if lock is None:
+            try:
+                fields = json.loads(raw.decode("utf-8"))
+            except (UnicodeError, ValueError):
+                continue
+            if isinstance(fields, dict) and (_invalid_trial_metadata(fields) or fields.get("kind") == "trial"):
+                raise LockHeld(f"the lock of ticket #{path.stem} has unreadable trial metadata")
+        if lock is not None and (lock.alive or lock.kind == "trial"):
+            zones.update(lock.zones)
+    return zones
 
 
 def occupied(project: Path) -> int:
@@ -129,7 +166,7 @@ def occupied(project: Path) -> int:
         if not path.stem.isdigit():
             continue
         lock = read(path)
-        if lock is None or lock.alive:
+        if lock is None or lock.alive or lock.kind == "trial":
             count += 1
     return count
 
@@ -139,14 +176,14 @@ def lock_path(project: Path, ticket: str) -> Path:
 
 
 def status(project: Path, ticket: str) -> str:
-    """`absent`, `alive`, `dead` or `unreadable`: what the lock file of `ticket` says."""
+    """`absent`, `alive`, `dead` or `unreadable`; a trial lock is always `alive` to the dispatcher."""
     path = lock_path(project, ticket)
     if not path.exists():
         return "absent"
     lock = read(path)
     if lock is None:
         return "unreadable"
-    return "alive" if lock.alive else "dead"
+    return "alive" if lock.alive or lock.kind == "trial" else "dead"
 
 
 def _create(path: Path, text: str) -> bool:
@@ -170,12 +207,13 @@ def _peek(path: Path) -> bytes:
     return path.read_bytes()
 
 
-def _free(path: Path, dead: bytes, taker: int) -> bool:
-    """Remove the dead lock `dead`, True when the way is free to create; False when another taker is on it.
+def _free(path: Path, dead: bytes, taker: int, missing_ok: bool = True, skip_unreadable: bool = False) -> bool:
+    """Remove the verified lock `dead` under its content mutex; refuse a changed lock.
 
-    The right to remove is a mutex named by the dead lock's content, so that only one taker holds it: it
-    then checks that the file is still the dead lock it read, and only then removes it. A taker killed while
-    it holds the mutex leaves a stale one (its owner is dead), which the next taker steps over.
+    The right to remove is a mutex named by the lock's content, so that only one remover holds it: it
+    then checks that the file still has the bytes it read, and only then removes it. A remover killed while
+    it holds the mutex leaves a stale one. A dead owner is stepped over; a release also steps over an unreadable
+    mutex, while a claim refuses it until its owner can be identified.
     """
     key = hashlib.blake2b(dead, digest_size=8).hexdigest()
     for number in range(MUTEXES):
@@ -183,7 +221,7 @@ def _free(path: Path, dead: bytes, taker: int) -> bool:
         mine = json.dumps({"ticket": "takeover", "pid": taker, "start": handoff_header.process_start(taker)})
         if not _create(mutex, mine):
             owner = read(mutex)
-            if owner is None or owner.alive:
+            if (owner is None and not skip_unreadable) or (owner is not None and owner.alive):
                 return False
             continue
         try:
@@ -191,24 +229,28 @@ def _free(path: Path, dead: bytes, taker: int) -> bool:
                 return False
             path.unlink()
         except FileNotFoundError:
-            pass
+            return missing_ok
         finally:
             mutex.unlink(missing_ok=True)
         return True
     return False
 
 
-def claim(project: Path, ticket: str, pid: int, name: str, zones: tuple[str, ...] = (), worktree: str = "") -> Path:
+def claim(
+    project: Path, ticket: str, pid: int, name: str, zones: tuple[str, ...] = (), worktree: str = "",
+    attempt: str = "",
+) -> Path:
     """Create the lock of `ticket` for the process `pid` (the tick's own), or raise `LockHeld`.
 
-    A live lock, an unreadable one and a takeover in progress raise; a dead lock (its process gone, or its pid
-    now another process) is taken over by `_free`. The path of the lock is returned.
+    A live lock, an unreadable one, a trial lock and a takeover in progress raise; a dead dispatch lock (its
+    process gone, or its pid now another process) is taken over by `_free`. `attempt` marks a persistent trial lock.
     """
     path = lock_path(project, ticket)
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps({
         "ticket": ticket, "pid": pid, "start": handoff_header.process_start(pid), "name": name,
         "worktree": worktree, "zones": list(zones), "since": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        **({"kind": "trial", "attempt": attempt} if attempt else {}),
     })  # fmt: skip
     for _ in range(3):
         if _create(path, text):
@@ -218,11 +260,20 @@ def claim(project: Path, ticket: str, pid: int, name: str, zones: tuple[str, ...
         except FileNotFoundError:
             continue  # released between the failed creation and the read: create again
         found = parse(raw)
-        if found is None or found.alive:
+        if found is None or found.alive or found.kind == "trial":
             raise LockHeld(f"le ticket #{ticket} est verrouillé")
         if not _free(path, raw, pid):
             raise LockHeld(f"le verrou du ticket #{ticket} est repris par un autre tick")
     raise LockHeld(f"le ticket #{ticket} change de verrou sans cesse")
+
+
+def claim_trial(
+    project: Path, ticket: str, attempt: str, pid: int, name: str, zones: tuple[str, ...] = (), worktree: str = "",
+) -> Path:
+    """Claim the shared ticket lock for an attempt that requires explicit recovery after its owner dies."""
+    if not attempt:
+        raise ValueError("attempt identifier is empty")
+    return claim(project, ticket, pid, name, zones, worktree, attempt)
 
 
 def attach(project: Path, ticket: str, pid: int, start: str, name: str) -> None:
@@ -263,12 +314,46 @@ def own(project: Path, ticket: str, session: set[int]) -> tuple[bool, str]:
 
 
 def release(project: Path, ticket: str) -> bool:
-    """Remove the lock file of `ticket`; False when there was none."""
+    """Remove a dispatch lock. Trial locks require their attempt identity or explicit recovery."""
+    path = lock_path(project, ticket)
     try:
-        lock_path(project, ticket).unlink()
-    except FileNotFoundError:
+        raw = _peek(path)
+    except OSError:
         return False
-    return True
+    lock = parse(raw)
+    if lock is None or lock.kind == "trial":
+        return False
+    return _free(path, raw, os.getpid(), missing_ok=False, skip_unreadable=True)
+
+
+def release_trial(project: Path, ticket: str, attempt: str, pid: int | None = None) -> bool:
+    """Release a trial lock only from its owning attempt process."""
+    path = lock_path(project, ticket)
+    try:
+        raw = _peek(path)
+    except OSError:
+        return False
+    lock = parse(raw)
+    if lock is None or lock.kind != "trial" or lock.attempt != attempt or lock.pid != (pid or os.getpid()) or not lock.alive:
+        return False
+    return _free(path, raw, os.getpid(), missing_ok=False, skip_unreadable=True)
+
+
+def recover_trial(project: Path, ticket: str, attempt: str, pid: int | None = None) -> bool:
+    """Remove a matching dead trial lock.
+
+    The caller must first prove that no process from the attempt survives and reconcile every publication effect.
+    Owner death alone is insufficient; the command line intentionally does not expose this operation.
+    """
+    path = lock_path(project, ticket)
+    try:
+        raw = _peek(path)
+    except OSError:
+        return False
+    lock = parse(raw)
+    if lock is None or lock.kind != "trial" or lock.attempt != attempt or lock.alive:
+        return False
+    return _free(path, raw, pid or os.getpid(), skip_unreadable=True)
 
 
 def session_pid() -> int | None:
@@ -341,8 +426,11 @@ def review_main(argv: list[str], sleep: Callable[[float], None], clock: Callable
     if argv[0] == "release-review":
         ok, reason = own(project, REVIEW, {pid})
         if ok:
-            release(project, REVIEW)
-        print(f"RELECTURE: {'tour de relecture libéré' if ok else 'rien à libérer : ' + reason}")
+            ok = release(project, REVIEW)
+            message = "tour de relecture libéré" if ok else "review turn was not released"
+        else:
+            message = "rien à libérer : " + reason
+        print(f"RELECTURE: {message}")
         return 0 if ok else 1
     code, reason = take_review(project, pid, wait, sleep, clock)
     print(f"RELECTURE: {reason}")
@@ -364,8 +452,8 @@ def main(argv: list[str], sleep: Callable[[float], None] = time.sleep, clock: Ca
     project, ticket = Path(handoff_header.main_checkout(Path(argv[1]))), argv[2]
     ok, reason = own(project, ticket, handoff_header.calling_session())
     if ok and argv[0] == "release":
-        release(project, ticket)
-        reason = f"verrou du ticket #{ticket} libéré"
+        ok = release(project, ticket)
+        reason = f"verrou du ticket #{ticket} libéré" if ok else f"ticket #{ticket} lock was not released"
     print(f"VERROU: {reason}")
     return 0 if ok else 1
 

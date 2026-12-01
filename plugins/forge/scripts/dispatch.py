@@ -601,7 +601,12 @@ class Dispatcher:
         False when the ticket is left alone (a zone a live agent holds, a command that cannot be filled, a lock
         another tick holds). A step that fails undoes the earlier ones and raises `Failure`.
         """
-        if clash := sorted(set(zones_of(item)) & agent_lock.zones_held(self.root)):
+        try:
+            clash = sorted(set(zones_of(item)) & agent_lock.zones_held(self.root))
+        except agent_lock.LockHeld as held:
+            print(f"ZONE: #{number} skipped: {held}")
+            return False
+        if clash:
             print(f"ZONE: #{number} laissé : la zone `{clash[0]}` est tenue par un agent")
             return False
         ticket, name, folder = str(number), f"{WORKTREE_PREFIX}{number}", self.worktree(number)
