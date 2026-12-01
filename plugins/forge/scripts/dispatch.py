@@ -604,7 +604,7 @@ class Dispatcher:
         try:
             clash = sorted(set(zones_of(item)) & agent_lock.zones_held(self.root))
         except agent_lock.LockHeld as held:
-            print(f"ZONE: #{number} laissé : {held}")
+            print(f"ZONE: #{number} skipped: {held}")
             return False
         if clash:
             print(f"ZONE: #{number} laissé : la zone `{clash[0]}` est tenue par un agent")

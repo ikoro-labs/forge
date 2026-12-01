@@ -84,7 +84,7 @@ class TrialLock(unittest.TestCase):
             inputs: list[IO[str]] = []
             for racer in racers:
                 if racer.stdout is None or racer.stdin is None:
-                    self.fail("les tuyaux des processus de course ne sont pas ouverts")
+                    self.fail("the race processes' pipes are not open")
                 outputs.append(racer.stdout)
                 inputs.append(racer.stdin)
                 self.assertEqual(racer.stdout.readline().strip(), "ready")
@@ -187,6 +187,38 @@ class TrialLock(unittest.TestCase):
                 with self.assertRaises(LockHeld):
                     claim(self.project, "470", os.getpid(), "forge-dispatch-470")
                 self.assertEqual(path.read_bytes(), before)
+
+    def test_attempt_without_kind_is_unreadable_and_blocks_every_launch(self) -> None:
+        path = lock_path(self.project, "470")
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({
+            "ticket": "470", "pid": 99999999, "start": "", "name": "trial",
+            "attempt": "attempt-1", "zones": ["hooks"],
+        }), encoding="utf-8")
+        before = path.read_bytes()
+        self.assertIsNone(parse(before))
+        self.assertEqual(status(self.project, "470"), "unreadable")
+        self.assertEqual(occupied(self.project), 1)
+        with self.assertRaisesRegex(LockHeld, "unreadable trial metadata"):
+            zones_held(self.project)
+        with self.assertRaises(LockHeld):
+            claim(self.project, "470", os.getpid(), "forge-dispatch-470")
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_empty_attempt_error_is_in_english(self) -> None:
+        with self.assertRaisesRegex(ValueError, "^attempt identifier is empty$"):
+            claim_trial(self.project, "470", "", os.getpid(), "forge-codex-trial")
+
+    def test_unreadable_trial_zone_message_is_in_english(self) -> None:
+        path = lock_path(self.project, "470")
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({
+            "ticket": "470", "pid": 99999999, "kind": "trial", "attempt": "attempt-1", "zones": "hooks",
+        }), encoding="utf-8")
+        dispatcher = Dispatcher(self.project, {}, mock.Mock(cap=2), mock.Mock(), mock.Mock(), mock.Mock())
+        with mock.patch("builtins.print") as output:
+            self.assertFalse(dispatcher.start(471, {"number": 471, "labels": []}, None))
+        output.assert_called_once_with("ZONE: #471 skipped: the lock of ticket #470 has unreadable trial metadata")
 
     def test_legacy_dispatch_without_kind_keeps_its_zones_parsing(self) -> None:
         raw = json.dumps({"ticket": "470", "pid": 99999999, "zones": "hooks"}).encode()

@@ -75,6 +75,8 @@ def locks_dir(project: Path) -> Path:
 
 
 def _invalid_trial_metadata(fields: dict) -> bool:
+    if "attempt" in fields and "kind" not in fields:
+        return True
     kind = fields.get("kind", "dispatch")
     if kind not in ("dispatch", "trial"):
         return True
@@ -269,7 +271,7 @@ def claim_trial(
 ) -> Path:
     """Claim the shared ticket lock for an attempt that requires explicit recovery after its owner dies."""
     if not attempt:
-        raise ValueError("l'identifiant de tentative est vide")
+        raise ValueError("attempt identifier is empty")
     return claim(project, ticket, pid, name, zones, worktree, attempt)
 
 
