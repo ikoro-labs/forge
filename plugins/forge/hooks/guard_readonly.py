@@ -15,8 +15,9 @@ Plugin hooks run for every agent, so this one first reads `agent_type`. Two list
 A command behind a `--` (an outside tool's rewrite) is judged as a command too: by the gate's deny
 list, and, for a reader, when it names `git` or `gh`, even after a prefix a project allows.
 
-To both, a command that names `scripts/merge_grant.py` is refused unless it only reads it
-(`guard_coder.may_run_merge_grant`): the script posts a status and merges. Edit, Write, MultiEdit
+To both, a command that names `scripts/merge_grant.py` is refused unless its raw text is a
+recognized simple read (`guard_coder.may_run_merge_grant`): the script posts a status and merges.
+Edit, Write, MultiEdit
 and NotebookEdit are refused too. As in `guard_git`, this guards against an accident, not against
 intent. An event the hook cannot read is refused, and
 `hooks.json` turns any crash into a refusal.

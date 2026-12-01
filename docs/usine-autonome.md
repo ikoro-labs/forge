@@ -827,17 +827,21 @@ clic un statut de commit posé sur la tête cliquée.
 uv run --no-project --quiet python "${CLAUDE_PLUGIN_ROOT}/scripts/merge_grant.py" <projet> <pr>
 ```
 
-Au coder (`guard_coder`), à `forge:qc-gate`, aux juges et aux décideurs (`guard_readonly`), une commande qui
-nomme le script est refusée, sauf si elle ne fait que le lire. Elle le nomme quand un de ses mots, n'importe où
-dans le texte, heredoc et script entre guillemets compris, est le fichier (`merge_grant.py`, sous tout dossier)
-ou le module (`merge_grant`, `-mmerge_grant`) ; `test_merge_grant.py` est un autre fichier. Elle ne fait que le
-lire quand elle ne porte aucune apostrophe inverse et que chacune de ses commandes simples ne fait que poser une
-variable ou lance `git`, `gh`, un lint ou un formateur (`ruff`, `mypy`, `black`..., pas `claude`) ou une commande
-qui ne lance aucun fichier (`cat`, `grep`, `head`, `diff`, `echo`, `cd`...). Tout le reste vaut un lancement : un
-lanceur (`uv run`, `timeout`), un interpréteur, un shell, `cp`, `find`, `sed`, quoi qu'il reçoive. Un lint
-du fichier par `uv run` est donc refusé ; celui du dossier ne nomme pas le fichier et passe. Ce qui passe : un
-nom que le shell construit (motif, variable, substitution), un fichier qui lance ou importe le script, une copie
-lancée par une autre commande, un alias de `git` ou de `gh` qui le lance.
+Au coder (`guard_coder`), à `forge:qc-gate`, aux juges et aux décideurs (`guard_readonly`), le garde cherche
+dans le texte brut un nom littéral de fichier (`merge_grant.py`, sous tout dossier) ou de module (`merge_grant`,
+`-mmerge_grant`, `scripts.merge_grant`). `test_merge_grant.py` est un autre nom. Si ce nom est présent, la
+commande est refusée, sauf si toute la ligne est une lecture simple reconnue. Une lecture reconnue est une
+commande `cat`, `head`, `tail`, `wc`, `grep`, `egrep`, `fgrep`, `ls`, `diff`, `cmp` ou `nl`, une lecture `git`
+(`diff`, `show`, `log`, `grep`, `status`, `ls-files`, `ls-tree`, `cat-file`), ou `gh pr diff`, `gh pr view`,
+`gh pr checks`, `gh issue view`. Des `|` simples peuvent relier de telles lectures. Les options de sortie ou
+d'exécution sont refusées ; `git` n'admet ici aucune option après sa sous-commande sauf `--`, et `gh`
+n'admet aucune option après ses deux mots de commande. Le garde refuse aussi, dès que le nom est présent,
+les substitutions `$(...)` et par accents graves, une affectation en position de commande, les heredocs,
+les redirections, les constructions shell autres que ces `|` simples, les lanceurs, interpréteurs, lints (`ruff`, `mypy`), `git add`,
+`git bisect run`, les alias et toute forme qu'il ne reconnaît pas comme lecture. Ainsi `git diff
+origin/main -- scripts/merge_grant.py` passe, tandis que `echo "$(python scripts/merge_grant.py . 12)"`
+est refusé. Un nom sans forme littérale, construit par le shell à partir de fragments, d'une variable ou
+d'un motif, ne déclenche pas cette règle ; un autre fichier qui importe le script et une copie renommée non plus.
 
 Dans l'ordre : le jeton d'installation ; la PR ouverte et son dépôt ; la copie de `main` ; un fichier de la PR sous un
 chemin protégé ; le dernier verdict posté par `agent-login`, qui doit être un ACCEPT de la tête ; la commande de la
@@ -884,8 +888,10 @@ sortie. Un numéro qui n'est pas un entier rend `NOT RUN` sans ligne de trace, e
 - `merge_grant.py` et la commande du clic tournent dans l'environnement de l'agent qui les lance (`PATH`, `HOME`,
   variables), depuis les fichiers du plugin de son poste : un agent qui les change, ou qui lance sa propre copie,
   n'est pas arrêté.
-- Le refus du script lit les mots de la commande : un nom que le shell construit, un fichier qui lance ou
-  importe le script, une copie lancée par une autre commande, un alias de `git` ou de `gh` passent. Un sous-agent autre que le coder,
+- Le refus du script cherche un nom littéral dans le texte brut : un nom que le shell construit sans écrire
+  `merge_grant`, un fichier qui lance ou importe le script, et une copie renommée passent. Un alias qui porte
+  littéralement ce nom est refusé ; un alias ou une fonction shell défini ailleurs et appelé sans le nom
+  reste possible. Un sous-agent autre que le coder,
   `forge:qc-gate`, les juges et les décideurs n'est pas refusé.
 - `guard_git` lit les clés sur la référence `origin/main` locale, comme toute clé protégée : un agent qui réécrit cette
   référence change ce que le garde lit.

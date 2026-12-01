@@ -1,8 +1,8 @@
 """F-0003 (ticket #402): the coder, the gate and the judges never run `merge_grant.py`, which merges.
 
 The coder may not merge and the judges may not write to GitHub: the script does both behind a name
-their guards did not read. The guards refuse a command that names the script unless each of its simple
-commands only reads (`guard_coder.may_run_merge_grant`): what they cannot read as a read counts as a run.
+their guards did not read. The guards refuse a command that names the script unless its raw text
+proves a recognized simple read (`guard_coder.may_run_merge_grant`).
 """
 
 import os
@@ -34,19 +34,29 @@ RUNS = (
 WITH_A_LINT_AS_VALUE = "uv run --with ruff python scripts/merge_grant.py . 12"
 GLUED_MODULE = "python -mmerge_grant . 12"
 HEREDOC = "bash <<EOF\npython scripts/merge_grant.py . 12\nEOF"
-# The coder reads, lints and tests the file: none of it starts the script.
+SHELL_FORMS = {
+    "command substitution": 'echo "$(python scripts/merge_grant.py . 12)"',
+    "backtick substitution": "echo `python scripts/merge_grant.py . 12`",
+    "assignment substitution": 'out="$(python scripts/merge_grant.py . 12)"',
+    "heredoc substitution": 'cat <<EOF\n$(python scripts/merge_grant.py . 12)\nEOF',
+    "git bisect run": "git bisect run python scripts/merge_grant.py . 12",
+    "git alias": "git -c 'alias.grant=!python scripts/merge_grant.py . 12' grant",
+    "gh alias": "gh alias set grant 'python scripts/merge_grant.py . 12'",
+}
+# These recognized reads do not start the script.
 READS = (
     "cat plugins/forge/scripts/merge_grant.py",
     "git diff origin/main -- plugins/forge/scripts/merge_grant.py",
     "grep -n merge_grant.py docs/usine-autonome.md",
     "gh pr diff 12 | grep -n merge_grant | head -5",
 )
-WORK = (
+# These commands do not execute the script, but a literal name in them is not a proven read.
+OTHER_WORK = (
     "ruff check plugins/forge/scripts/merge_grant.py",
     "mypy plugins/forge/scripts/merge_grant.py",
     "git add plugins/forge/scripts/merge_grant.py tests/test_merge_grant.py",
-    "uv run python scripts/bounded_run.py -- uv run python -m pytest tests/test_merge_grant.py",
 )
+TEST_OF_ANOTHER_FILE = "uv run python scripts/bounded_run.py -- uv run python -m pytest tests/test_merge_grant.py"
 # What names the script through a launcher is refused even when it only lints: the guard does not read
 # which program a launcher starts. A lint of the folder names no file.
 LAUNCHED_LINT = "uv run --no-project --with ruff==0.17.3 ruff check plugins/forge/scripts/merge_grant.py"
@@ -62,10 +72,10 @@ class TheCoder(unittest.TestCase):
 
     def test_a18_the_coder_never_runs_the_merge_grant(self) -> None:
         """F-0003 A18: a coder that runs the script would post the status and merge its own PR."""
-        for command in (*RUNS, LAUNCHED_LINT):
+        for command in (*RUNS, LAUNCHED_LINT, *OTHER_WORK):
             with self.subTest(command=command):
                 self.assert_refused(command)
-        for command in (*READS, *WORK):
+        for command in (*READS, TEST_OF_ANOTHER_FILE):
             with self.subTest(command=command):
                 self.assertIsNone(by_coder(command))
 
@@ -80,6 +90,16 @@ class TheCoder(unittest.TestCase):
     def test_a18_a_script_a_shell_reads_from_a_heredoc_is_refused(self) -> None:
         """F-0003 A18: the body of the heredoc is the script `bash` runs."""
         self.assert_refused(HEREDOC)
+
+    def test_a18_shell_forms_and_dispatchers_are_refused(self) -> None:
+        for form, command in SHELL_FORMS.items():
+            with self.subTest(form=form):
+                self.assert_refused(command)
+
+    def test_a18_powershell_cannot_run_a_named_grant(self) -> None:
+        for command in SHELL_FORMS.values():
+            with self.subTest(command=command):
+                self.assertIn("`merge_grant.py` merges", coder_refusal("PowerShell", {"command": command}) or "")
 
 
 class TheGateAndTheJudges(unittest.TestCase):
@@ -120,6 +140,23 @@ class TheGateAndTheJudges(unittest.TestCase):
     def test_a18_a_script_a_shell_reads_from_a_heredoc_is_refused(self) -> None:
         """F-0003 A18: the body of the heredoc is the script `bash` runs."""
         self.assert_each_refuses((HEREDOC,))
+
+    def test_a18_shell_forms_and_dispatchers_are_refused(self) -> None:
+        for form, command in SHELL_FORMS.items():
+            with self.subTest(form=form):
+                self.assert_each_refuses((command,))
+
+    def test_a18_powershell_cannot_run_a_named_grant(self) -> None:
+        with tempfile.TemporaryDirectory() as project:
+            with mock.patch.dict(os.environ, {"HOME": project, "USERPROFILE": project, "CLAUDE_PROJECT_DIR": project}):
+                for agent in self.AGENTS:
+                    for command in SHELL_FORMS.values():
+                        with self.subTest(agent=agent, command=command):
+                            event: dict[str, object] = {
+                                "agent_type": agent, "tool_name": "PowerShell",
+                                "tool_input": {"command": command}, "cwd": project,
+                            }
+                            self.assertIn("`merge_grant.py` merges", readonly_refusal(event) or "")
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ agent through. For the coder, it refuses, with the reason on stderr and exit cod
 
 - `gh pr merge` and `gh pr review`: qc judges and merges, through two agents the coder cannot
   launch; `scripts/merge_grant.py`, which merges too, is refused the same way: a command that names
-  it is refused unless it only reads it (`may_run_merge_grant`);
+  it is refused unless its raw text is a recognized simple read (`may_run_merge_grant`);
 - `gh issue close` and `gh issue edit`: the ticket's state, labels and assignees are
   `/forge:feature-build`'s, which is how it tells its claim from a human's (`agent-claimed`);
 - the qc skill, under its plugin name `forge:qc` as under a bare `qc`, which the coder would
@@ -45,6 +45,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 from collections.abc import Callable, Mapping
@@ -98,8 +99,7 @@ GRANT_NAME = re.compile(r"(?:^|[/\\=.:]|^-[a-z]*m)merge_grant(?![a-z0-9_])")
 GRANT_WORD_SPLIT = re.compile(r"[\s;&|()<>'\"`${},]+")
 REFUSED_GRANT = (
     "`merge_grant.py` merges: forge:qc runs it, never the coder, whose own PR it could merge, nor a"
-    " judge, which never writes to GitHub; a command that names it may only read it (git, gh, a lint,"
-    " a reader such as `cat` or `grep`)"
+    " judge, which never writes to GitHub; a command that names it must be a recognized simple read"
 )
 # The programs that start a suite on their own, the modules `-m` starts, and the programs that only
 # launch another one (`uv run pytest`, `timeout 900 pytest`, `python -m unittest`).
@@ -118,15 +118,12 @@ CHECKS = frozenset(
     {"ruff", "mypy", "pyright", "flake8", "pylint", "black", "isort", "eslint", "prettier", "tsc"}
     | {"biome", "claude"}
 )
-# The programs a command that names `merge_grant.py` may run: none runs a file named in its words,
-# short of an alias it is given (`git -c alias.x=!...`, `gh alias set`). The lints, but not `claude`,
-# which runs what it is asked; "" is a simple command that only sets a variable.
-GRANT_READERS = (
-    frozenset({"", "git", "gh", "cd", "pwd", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg"})
-    | {"ls", "diff", "cmp", "nl", "cut", "sort", "uniq", "echo", "printf", "true", "false", "test", "["}
-    | (CHECKS - {"claude"})
-)
-ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+# Only these literal, simple command forms are treated as reads of a named grant script.
+# A shell operator or expansion makes the whole command unproven, even if its first word is a reader.
+GRANT_SHELL_SYNTAX = re.compile(r"[$`<>&;(){}\[\]*?!#\\\n\r]")
+GRANT_FILE_READERS = frozenset({"cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "ls", "diff", "cmp", "nl"})
+GRANT_GIT_READS = frozenset({"diff", "show", "log", "grep", "status", "ls-files", "ls-tree", "cat-file"})
+GRANT_GH_READS = frozenset({("pr", "diff"), ("pr", "view"), ("pr", "checks"), ("issue", "view")})
 PLACEHOLDER = re.compile(r"\{[^}]*\}")
 SUITE_KEYS = ("ci-replay", "red-replay")
 BOUNDED_FORM = (
@@ -395,30 +392,38 @@ def _suite_refusal(command: str, config: Mapping[str, list[str]] | None) -> str 
     return None
 
 
-def _first_program(words: list[str]) -> str:
-    """The program a simple command starts, behind the reserved words and the assignments; "" for none."""
-    words = after_keywords(words)
-    while words and ASSIGNMENT.match(words[0]):
-        words = words[1:]
-    return _program(words[0]) if words else ""
-
-
 def may_run_merge_grant(command: str) -> bool:
-    """Whether `command` may start `merge_grant.py`: one of its words names the script (`GRANT_NAME`),
-    anywhere in the text, heredoc bodies and quoted scripts included, and the command does not only
-    read. It only reads when it holds no backtick and each of its simple commands starts a program of
-    `GRANT_READERS`. What the guard cannot read as a read counts as a run: a launcher (`uv run`,
-    `timeout`), an interpreter, a shell or a wrapper, whatever it is given.
+    """Refuse a literal grant name unless the raw command is a recognized simple read.
 
-    A name the shell builds (a pattern, a variable, a substitution) is not read, nor is a file that
-    runs or imports the script, nor a copy run by another command."""
+    Shell syntax, assignments, launchers and unknown forms fail closed. A name assembled by the
+    shell, a different file that imports the script and a renamed copy contain no literal name.
+    """
     if not any(GRANT_NAME.search(word) for word in GRANT_WORD_SPLIT.split(command.lower())):
         return False
-    if "`" in command:
+    if GRANT_SHELL_SYNTAX.search(command):
         return True
-    return any(
-        _first_program(item) not in GRANT_READERS for item in _commands(command) if isinstance(item, list)
-    )
+    try:
+        parts = [shlex.split(part) for part in command.split("|")]
+    except ValueError:
+        return True
+    for words in parts:
+        if not words:
+            return True
+        program, args = words[0], words[1:]
+        if any(arg.startswith(("--output", "-o", "--exec", "--pre", "--in-place")) for arg in args):
+            return True
+        if program in GRANT_FILE_READERS:
+            continue
+        if program == "git" and args and args[0] in GRANT_GIT_READS:
+            if any(arg.startswith("-") and arg != "--" for arg in args[1:]):
+                return True
+            continue
+        if program == "gh" and tuple(args[:2]) in GRANT_GH_READS:
+            if any(arg.startswith("-") for arg in args[2:]):
+                return True
+            continue
+        return True
+    return False
 
 
 def _git_commands(command: str, cwd: str | None, root: str | None) -> str | None:
