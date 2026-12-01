@@ -25,19 +25,40 @@ sans réécrire cette séance ni les lignes historiques du cadrage. Les recomman
 ### Tour 1
 
 **Q1. Quel niveau de garde ?** Recommandation de la spec précédente : voie A sans gardes.
-Réponse de ikoro-labs : « Il faut les protections », à faire coder par Codex.
+Réponse de ikoro-labs, rapportée : les protections sont requises, et codées par Codex.
 La voie sans gardes est écartée.
 
 **Q2. Quels outils couvrir ?** Proposition pour l'ordre : Codex puis Kimi, le reste inchangé.
-Réponse de ikoro-labs : « Je veux que tu fasses pas que le cas Codex [...] je veux que tu fasses
-3 cas. Donc là, on a déjà pour Claude, on a Codex, et aussi, il faut permettre pour Kimi [...] pour
-l'instant on a déjà pour Claude, fais Codex et fais Kimi. » L'accès Kimi n'est pas encore pris.
+Réponse de ikoro-labs, rapportée : ne pas traiter le seul cas Codex, mais trois cas, Claude (déjà
+en place), Codex et Kimi. L'accès Kimi n'est pas encore pris.
 L'ordre Codex puis Kimi est un défaut proposé par la session, ouvert O-P1 ; l'humain ne l'a pas fixé.
 
 **Q3. Quels modèles par rôle ?** Proposition : niveaux fort, courant et léger, remplaçables par projet.
-Réponse de ikoro-labs : « Comme pour Claude, on prend les équivalents Sonnet chez Codex, un peu les
-mêmes équivalents [...] toi tu peux proposer des équivalents, et que ces équivalents soient branchés. »
+Réponse de ikoro-labs, rapportée : prendre chez les autres outils les équivalents des modèles de
+Claude, que la session peut proposer, et les brancher.
 La table proposée des notes est reprise dans la spec ; elle révise Q10.
+
+### Tour 2 (2026-12-01) : décisions des agents
+
+L'humain a demandé le 2026-12-01 que cette session accepte le cadrage puis la spec sous la clé
+`agent-autonomy`, après que les agents décideurs ont tranché les points ouverts. Verdicts rendus à la
+tête `b6ce644`, résumés sur #395, commentaire 7296553670 ; texte complet reporté dans la spec.
+
+| Question | Décideur | `MATRIX_CELL` | Décision | Veto |
+|---|---|---|---|---|
+| O-P1, ordre et borne | `forge:product-owner` | P2, P3 | Codex puis Kimi, un ticket désigné par outil jusqu'à la PR en brouillon ; spec §4 | non |
+| O-D1, périmètre et ordre | `forge:product-owner` | P2, P1 | U1 à U6, essai Codex indépendant de U5, U6 et Kimi ; spec §11 | non |
+| O-T1, protections et dépendance | `forge:staff-engineer` | T5 | Critères adoptés et précisés ; spec §7 | non |
+| O-T2, modèles et sorties | `forge:staff-engineer` | T4 | Table, clé `adapter-model`, états et erreurs adoptés ; spec §6 et §16 | non |
+| O-D1, découpage | `forge:staff-engineer` | T6, T9 | Douze tickets publiés sans design et sans `ready-for-agent` ; spec §11 | oui, `needs-your-attention` |
+| Passages historiques « sans gardes » | `forge:staff-engineer` | T9 | Une ligne ajoutée au cadrage §9 : rien sans gardes, aucun outil ni lot ; lignes historiques conservées | oui, `needs-your-attention` |
+
+Corrections de rédaction demandées par `forge:product-owner` (P1) et appliquées : date Codex gardée,
+suspension du seul cas Codex, U6 qui n'attend plus Kimi, accès Codex nommé pour U5, ordre des
+arbitrages avant l'acceptation, A8 et A10 parmi les critères avant ticket réel.
+
+Limite signalée par le décideur : T9 vise deux textes acceptés ; ici le cadrage accepté sur `main` et
+la réponse humaine, l'amendement étant alors en revue.
 
 ### Faits relayés, non vérifiés à nouveau
 
@@ -93,11 +114,8 @@ d'`origin/main`, pages externes, disponibilité future et protections effectives
 
 ## Resté ouvert
 
-Voir spec §20 pour les questions et recommandations : O-P1 (`forge:product-owner`, P2/P3),
-O-T1 (`forge:staff-engineer`, T5, fusion H1, permissions H3 si nécessaires), O-T2 (T4),
-O-D1 (`forge:product-owner` P2 puis `forge:staff-engineer` T6). Ces cases sont applicables,
-aucun `MATRIX_CELL` rendu n'est revendiqué. Accès Kimi et preuves propres à chaque outil restent
-à obtenir. Les documents restent `en-revue`, dans l'ordre d'acceptation du protocole.
+Aucun point ouvert depuis le tour 2 (spec §20). L'accès Kimi et les preuves propres à chaque outil
+restent à obtenir ; les gestes réservés à l'humain sont nommés en spec §7, précision 11.
 
 ## Tests de cette correction
 

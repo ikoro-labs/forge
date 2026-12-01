@@ -255,27 +255,33 @@ Dates proposées par la session, amendées pour l'ordre décidé le 2026-11-30.
 
 ## 9. Amendement du 2026-11-30
 
-Source des nouvelles demandes : `reponses.md`, empreinte et citations dans la séance du 30.
+Source des nouvelles demandes : `reponses.md`, empreinte et réponses rapportées dans la séance du 30.
 Les décisions §7 restent historiques, dont Q14 du 2026-11-28 : abonnement, sans clé d'API.
-Aucune nouvelle consultation de décideur ni décision déléguée n'est consignée ici.
+Les lignes marquées `Décision` ont été rendues le 2026-12-01 par les agents décideurs et consignées
+dans la séance du 30, tour 2.
 
 | Origine | Amendement |
 |---|---|
 | Réponse 1 | Protections obligatoires, codées par Codex ; voie sans gardes écartée, y compris le repli historique de Q15 |
 | Réponse 2 | Claude reste couvert ; construire les cas Codex et Kimi ; accès Kimi pas encore pris |
 | Réponse 3 | Proposer et brancher les équivalents de modèles ; révise Q10 et EXI-07 |
-| Fait relayé, #395 commentaire 7281702803 | Attente de F-0003 levée pour toute F-0004 ; remplace les attentes historiques de Q4, §2, §5 et §8 |
-| Recommandation du même commentaire | Qui change les gardes porte aussi #402 / PR #467 ; dépendance proposée, à arbitrer O-T1 |
+| Fait relayé, #395 commentaire 7281702803 | Attente de F-0003 levée pour toute F-0004 ; remplace les attentes historiques de l'introduction, de Q4, §2, §5 et §8 |
+| Recommandation du même commentaire, tranchée (`Décision (staff-engineer, T5)`, O-T1) | Aucune dépendance fonctionnelle envers #402 / PR #467 ; chaque fichier que #467 modifie est une dépendance nommée du ticket qui le modifie, avec un seul écrivain à la fois (spec §7, précision 10) |
+| Réponse 1, portée (`Décision (staff-engineer, T9)`) | Aucun essai, publication ni adaptateur utilisable sans gardes, pour aucun outil ni aucun lot. Un outil dont une sonde de protection échoue, ou qui reste non éprouvé, est bloqué et la clé `agent-autonomy` y reste refusée. Remplace toute disposition contraire de l'introduction, des §2, §4, §5, §8 (dont les lignes du 2026-12-19 et du 2027-01-22) et de Q15 ; le repli du lot C (Q16) se fait avec gardes. Les lignes historiques ne sont pas réécrites. |
+| `Décision (product-owner, P2/P3)`, O-P1 | Codex puis Kimi, un ticket désigné par outil jusqu'à une PR en brouillon. À la ligne du 2026-12-28 du §8, sans PR en brouillon sous Codex, seul le cas Codex est suspendu à l'état atteint, sans sortir du périmètre, au lieu de l'arrêt de l'incrément ; Kimi n'a aucune date avant son accès |
 
 | Exigence | Contenu amendé | Origine |
 |---|---|---|
-| EXI-15 | Premier incrément Codex avec protections codées par Codex ; ticket unique, lancement explicite, enfermement et PR en brouillon sous les contrats de la spec | Protections : réponse 1 ; reste : défaut proposé par la session, O-P1 et O-T1 |
-| EXI-16 | Cas Kimi avec protections ; mêmes critères et preuves séparées, accès requis avant essai | Cible : réponse 2 ; critères : défaut proposé par la session, O-T1 ; accès : prérequis matériel |
-| EXI-17 | Équivalents par niveau branchés, remplaçables par projet ; efforts des rôles conservés, medium devient high sous Kimi ; modèle absent ou offre illisible bloque | Demande : réponse 3 ; contrat et table : défaut proposé par la session, O-T2 |
+| EXI-15 | Premier incrément Codex avec protections codées par Codex ; ticket unique, lancement explicite, enfermement et PR en brouillon sous les contrats de la spec | Protections : réponse 1 ; reste : décisions O-P1 et O-T1 |
+| EXI-16 | Cas Kimi avec protections ; mêmes critères et preuves séparées, accès requis avant essai | Cible : réponse 2 ; critères : décision O-T1 ; accès : prérequis matériel |
+| EXI-17 | Équivalents par niveau branchés, remplaçables par projet ; efforts des rôles conservés, medium devient high sous Kimi ; modèle absent ou offre illisible bloque | Demande : réponse 3 ; contrat et table : décision O-T2 |
 
-Défaut proposé par la session : premier incrément Codex puis Kimi, avant lot A, reste du lot B
-(dont Antigravity), puis lot C ; ordre ouvert O-P1. Aucune date historique n'est réengagée.
-Défaut proposé par la session : équivalents fort / courant / léger de la note de pilotage :
+Ordre : le premier incrément précède le lot A (Q1 révisée), puis viennent le reste du lot B (dont
+Antigravity) et le lot C (Q2) ; Codex passe avant Kimi (`Décision (product-owner, P2/P3)`, O-P1). La
+cible du 2026-12-28 pour le cas Codex, visée et non garantie (#395, commentaire 7276412805), reste ;
+les autres dates historiques ne sont pas réengagées.
+Équivalents fort / courant / léger de la note de pilotage, adoptés
+(`Décision (staff-engineer, T4)`, O-T2) :
 
 | Outil | Fort | Courant | Léger |
 |---|---|---|---|
@@ -290,8 +296,9 @@ La spec exige dès cet incrément : commit, push et création de PR réservés a
 séparément, y compris invocation directe du publieur ; gardes, configurations et scripts de
 confiance hors des écritures de l'agent ; arrêt des descendants, inventaire complet et arbre figé
 publié tel quel ; contrôles rejoués sur tous les fichiers livrés ; verrou atomique commun tenu
-jusqu'au terme ; pause du checkout principal lue depuis tout worktree. Ces modalités sont un
-**défaut proposé par la session**, à arbitrer O-T1, sans réduire les protections demandées.
+jusqu'au terme ; pause du checkout principal lue depuis tout worktree. Ces modalités sont adoptées
+et précisées par `Décision (staff-engineer, T5)`, O-T1 (spec §7), sans réduire les protections
+demandées.
 
 EXI-06 s'applique dès ce premier incrément pour la non-régression Claude (A9), puis reste intégral
 au lot A. Linux : suite à exécuter localement et en CI ; Windows : seulement un lancement manuel de
@@ -299,11 +306,10 @@ au lot A. Linux : suite à exécuter localement et en CI ; Windows : seulement u
 Le vert du job sauté en PR n'en est pas une. Aucun test Windows n'est exécuté ici.
 Les compteurs de 2026-11-28 sont historiques ; la recette recomptera sur sa base.
 
-Points ouverts nommés dans la spec §20 : O-P1 (ordre et borne), O-T1 (protections et dépendance),
-O-T2 (réglages et sorties), O-D1 (découpage). Chaque question a décideur attendu, case applicable
-et recommandation ; aucun verdict ni `MATRIX_CELL` rendu n'est inventé.
-Estimation proposée : six unités, huit PR dont deux touchant `hooks.json`, trois PR au plus par
-ticket ; détail et dépendances en spec §11, à confirmer avant publication des tickets.
+O-P1 (ordre et borne), O-T1 (protections et dépendance), O-T2 (réglages et sorties) et O-D1
+(découpage) sont tranchés le 2026-12-01 ; décisions et cases en spec §18, aucun point ouvert.
+Découpage (`Décision (staff-engineer, T6)`) : six unités, douze tickets, 19 PR dont 15 à fusionner
+par l'humain, trois PR au plus par ticket ; détail et dépendances en spec §11.
 Faire accepter le cadrage amendé, puis la spec corrigée avant les tickets, selon le protocole.
 
 ## Annexe A : audit du plugin
