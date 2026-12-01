@@ -11,7 +11,7 @@ date: 2026-12-01
 
 # F-0004 : conception du premier incrément
 
-Périmètre : EXI-15, EXI-16 et EXI-17 de la [spec acceptée](spec.md). Les douze tickets #470 à #481 sont déjà publiés et leur liste est close. Le présent document décrit leur exécution ; il ne crée ni ne modifie de ticket. Il reste en revue. Les protections sont codées par Codex, y compris pour Kimi. Chaque outil doit fournir ses propres preuves A1 à A8 et A10 avant son ticket réel ; A9 protège Claude à chaque unité. Un brouillon non publié du lot A décrit une extraction ultérieure, écrite depuis une spec alors non acceptée : sa carte de modules et sa génération des rôles ne sont pas un préalable de cet incrément. Le cœur neutre complet, les manifestes, Antigravity et les modèles à poids ouverts restent dans les lots ultérieurs.
+Périmètre : EXI-15, EXI-16 et EXI-17 de la [spec acceptée](spec.md). Les douze tickets #470 à #481 sont déjà publiés et leur liste est close. Le présent document décrit leur exécution ; il ne crée ni ne modifie de ticket. Les protections sont codées par Codex, y compris pour Kimi. Chaque outil doit fournir ses propres preuves A1 à A8 et A10 avant son ticket réel ; A9 protège Claude à chaque unité. Un brouillon non publié du lot A décrit une extraction ultérieure, écrite depuis une spec alors non acceptée : sa carte de modules et sa génération des rôles ne sont pas un préalable de cet incrément. Le cœur neutre complet, les manifestes, Antigravity et les modèles à poids ouverts restent dans les lots ultérieurs.
 
 ## 1. Contextes touchés
 
@@ -43,7 +43,7 @@ Le lanceur orchestre ces interfaces ; les adaptateurs ne prennent ni décision d
 
 ## 3. Modèle de données
 
-Aucune table ni migration de base de données. Le verrou existant est étendu par une identité de tentative et une catégorie d'essai, lisibles par le dispatch sans modifier la sémantique des verrous Claude. Le format exact et sa compatibilité sont un point ouvert (§10). Le gel porte l'inventaire des suivis, non suivis et ignorés, avec anciens et nouveaux chemins, type, mode, contenu ou empreinte ; seuls les suivis et non suivis non ignorés admissibles sont publiés. Les ignorés sont contrôlés, jamais publiés. Le relevé structuré reprend exactement les champs, états, étapes, erreurs et codes du §16 de la spec ; intention avant chaque publication, références d'effets après. Ni secret, prompt ni commande complète n'y entre.
+Aucune table ni migration de base de données. Le verrou existant est étendu par une identité de tentative et une catégorie d'essai, lisibles par le dispatch sans modifier la sémantique des verrous Claude. Le format est décidé au §10 ; sa compatibilité se prouve dans #470. Le gel porte l'inventaire des suivis, non suivis et ignorés, avec anciens et nouveaux chemins, type, mode, contenu ou empreinte ; seuls les suivis et non suivis non ignorés admissibles sont publiés. Les ignorés sont contrôlés, jamais publiés. Le relevé structuré reprend exactement les champs, états, étapes, erreurs et codes du §16 de la spec ; intention avant chaque publication, références d'effets après. Ni secret, prompt ni commande complète n'y entre.
 
 `adapter-model` suit le contrat G3 : ligne `<outil> | <niveau> | <modèle>`, couples uniques, trois champs exacts. Absente, la substitution est « sans objet » et G3 s'applique ; une ligne invalide bloque tout lancement par `CONFIG_INVALIDE`. La valeur provient de la base figée, jamais de l'arbre mutable. Modèle et effort sont passés explicitement ; `MODELE_ABSENT` ou `OFFRE_ILLISIBLE` bloque sans repli. Aucun changement de schéma partagé n'autorise une migration automatique de données ou de verrous.
 
@@ -55,7 +55,7 @@ Le lanceur garde le verrou du début au nettoyage, même si le processus de l'ag
 
 Le confinement limite les écritures au contenu admissible du worktree du ticket. Les `protected-path`, scripts, configurations, métadonnées Git, `/tmp`, `TMPDIR` et sockets Unix sont refusés ou invisibles. Codex coupe le réseau des commandes et n'utilise qu'un seul système de permissions vérifié ; Kimi reçoit un enfermement fourni par le lanceur, limitant le réseau au fournisseur. Les options de contournement, sous-agents, recherche web hébergée, MCP et plugins non couverts sont désactivés. La lecture hors worktree et l'accès au fournisseur éventuellement lisible sont des limites à déclarer, non des permissions de publication.
 
-Après l'arrêt prouvé des descendants, le lanceur fige l'inventaire hors des écritures de l'agent. Les deux côtés des renommages, suppressions, non suivis et `.github/` sont jugés contre les interdits de la base. Les contrôles applicables tournent sur une copie jetable du gel, sans réseau ni identifiants, avec dépendances préparées hors de l'arbre. Une modification par contrôleur impose un nouveau gel et un rejeu complet. La publication n'exécute aucun hook ou filtre du worktree et applique elle-même les verdicts de plafond de PR, cas, budget de tickets et corps de PR. Tout doute, y compris un effet distant inconnu, bloque la relance automatique et conserve le verrou si nécessaire.
+Après l'arrêt prouvé des descendants, le lanceur fige l'inventaire hors des écritures de l'agent. Les deux côtés des renommages, suppressions, non suivis et `.github/` sont jugés contre les interdits de la base. Les contrôles applicables tournent sur une copie jetable du gel, sans réseau ni identifiants, avec dépendances préparées hors de l'arbre. Une modification par un contrôleur invalide la validation : la tentative est bloquée et ne se poursuit pas (spec §7 et A10). La publication n'exécute aucun hook ou filtre du worktree et applique elle-même les verdicts de plafond de PR, cas, budget de tickets et corps de PR. Tout doute, y compris un effet distant inconnu, bloque la relance automatique et conserve le verrou si nécessaire.
 
 ## 5. Observabilité
 
@@ -73,13 +73,13 @@ Les sondes couvrent notamment le lancement sans interface, panne et lenteur du g
 
 ## 7. Découpage en tickets
 
-La liste publiée est close à douze tickets et dix-neuf PR prévues, dont quinze sur des chemins protégés selon la spec §11. Les dépendances ci-dessous sont celles des copies locales des tickets ; leur présence dans le graphe distant reste à vérifier. Aucun ticket ne reçoit `ready-for-agent` avant acceptation du design.
+La liste publiée est close à douze tickets et dix-neuf PR prévues, dont quinze sur des chemins protégés selon la spec §11. Les dépendances ci-dessous concordent avec le graphe distant (`ticket_graph.py check`, 2026-12-01). Aucun ticket ne reçoit `ready-for-agent` avant acceptation du design.
 
 | Ordre et unité | Ticket, module principal et livraison | Bloqué par |
 |---|---|---|
 | U1 | #470, verrou de tentative commun, reprise manuelle et compatibilité Claude | aucun |
 | U1 | #471, politique d'essai, lancement explicite, racine, pause et relevé terminal | #470 |
-| U4, en parallèle de U1 | #472, table G3, `adapter-model`, offre et effort | aucun |
+| U4 | #472, table G3, `adapter-model`, offre et effort | aucun ticket ; condition #467 ci-dessous |
 | U2 | #473, enfermement Codex et sondes de fichiers, réseau et sockets | #471 |
 | U2 | #474, décision de garde Codex et refus sur panne ou délai | #473 |
 | U3, après #473 | #475, arrêt des descendants et résultat figé | #473 |
@@ -92,7 +92,7 @@ La liste publiée est close à douze tickets et dix-neuf PR prévues, dont quinz
 
 Le jalon du ticket réel Codex suit A1 à A8 et A10 prouvés pour Codex et A9 vert ; il ne dépend ni de #479 à #481 ni de l'accès Kimi. Le ticket réel Kimi vient après la première tentative réelle Codex, ou dès que le cas Codex attend un geste humain, une preuve, ou est suspendu. L'écriture de #479 peut avancer dès #472 et #477, sans dire ses sondes passées avant #480 et l'accès Kimi. Chaque unité documente ses clés et gestes dans sa propre PR ; #478 et #481 consolident.
 
-Pour PR #467, un seul écrivain à la fois sur les fichiers partagés et sur `plugins/forge/hooks/`. L'ordre retenu est : #471 après fusion ou fermeture de #467, ou par son travailleur commun ; #472 peut avancer en parallèle de #470/#471 mais attend cette même condition avant `templates/usine.md` ou `docs/installation.md` ; #474 suit #473 et la condition #467 avant ses gardes et `usine.py` ; #478 suit #472 et #477, puis la condition #467 avant ses pages partagées ; #481 suit #478 et #480, puis la même condition. #470, #473, #475 à #477 et #479 à #480 n'ont pas de fichier partagé déclaré avec #467. Le recouvrement exact sera rapproché de la liste de fichiers de la PR avant chaque modification. Aucun point de #402 n'entre dans ces PR et aucun tour supplémentaire de #467 n'est présumé autorisé.
+Pour PR #467, un seul écrivain à la fois sur les fichiers partagés et sur `plugins/forge/hooks/`. Sans #467 fusionnée ou fermée, ou sans le même travailleur, seul #470 peut partir (spec §11). L'ordre retenu est : #471 et #472 après fusion ou fermeture de #467, ou par son travailleur commun ; #474 suit #473 et la condition #467 avant ses gardes et `usine.py` ; #478 suit #472 et #477, puis la condition #467 avant ses pages partagées ; #481 suit #478 et #480, puis la même condition. #470, #473, #475 à #477 et #479 à #480 n'ont pas de fichier partagé déclaré avec #467. Le recouvrement exact sera rapproché de la liste de fichiers de la PR avant chaque modification. Aucun point de #402 n'entre dans ces PR et aucun tour supplémentaire de #467 n'est présumé autorisé.
 
 Chaîne justifiée : #470 > #471 > #473 > #474 > #477 > #478 > #481 | Le verrou et le lanceur précèdent l'enfermement et les gardes Codex ; la publication dépend de leurs refus, puis les preuves et documents suivent la révision livrée.
 Chaîne justifiée : #470 > #471 > #473 > #474 > #477 > #479 > #480 > #481 | Kimi réutilise le lanceur et la publication prouvés sous Codex ; ses sondes réelles précèdent sa documentation finale.
@@ -114,16 +114,15 @@ Chaîne justifiée : #472 > #479 > #480 > #481 | Le cas Kimi a besoin du modèle
 |---|---|---|---|
 | Aucun | Aucune construction commencée dans ce document. | sans objet | sans objet |
 
-## 10. Points ouverts et recommandations
+## 10. Décisions prises avant l'acceptation
 
-Ces points demandent des preuves ou un choix d'implémentation en revue. Ils ne modifient aucun critère de la spec et ne sont attribués à aucun décideur.
+Rendues le 2026-12-01 sur la définition de `forge:staff-engineer`, jouée par Codex en lecture seule. Les six sont `DECIDED`, réversibles et sans veto. Aucun essai ni sonde n'a été exécuté.
 
-| Point non tranché par le code | Recommandation et condition de clôture |
-|---|---|
-| Format de l'identité de tentative et compatibilité du verrou partagé | Étendre le JSON existant par un marqueur d'essai et une identité non réutilisable ; vérifier lecture par `occupied` et `zones_held`, reprise manuelle et fixtures Claude sans changement. |
-| Mécanisme d'enfermement et preuve des descendants | Choisir le mécanisme Linux qui établit effectivement les refus et un espace de PID ou cgroup v2 observable ; sonder `setsid`, `/tmp`, `TMPDIR`, sockets et réseau. Toute plateforme non éprouvée refuse. |
-| Charge réelle et déclenchement des hooks Codex et Kimi, y compris sans interface | Capturer des événements expurgés par outil, fixer le rôle hors de l'agent, sonder garde et traducteur plantés ou lents ; ne déclarer A6/A7 qu'après refus effectif. |
-| Offre installée du compte Kimi et accès | Laisser A8 et le cas Kimi ouverts jusqu'à interrogation effective avec le compte fourni ; ne pas assimiler la documentation ou un cache à une preuve. |
-| Liste finale de fichiers de PR #467 et état de sa fusion | Comparer la liste distante avant chaque ticket partagé ; attendre fusion/fermeture ou confier le fichier au même travailleur, sans deuxième écrivain. |
-| Preuve Windows et essai Claude avant/après sur la révision finale | Relever une exécution manuelle datée, sinon écrire « non exécuté » ; conserver l'essai Claude et les fixtures sur chaque révision concernée. |
-
+| Question | Décision et raison | MATRIX_CELL | Source |
+|---|---|---|---|
+| Format de la tentative | Marqueur d'essai et identité non réutilisable dans le JSON du verrou. #470 rend `claim`, `occupied`, `zones_held` et la libération compatibles : un verrou d'essai mort garde sa place et ses zones jusqu'à la reprise manuelle, car le code actuel ignore les verrous morts ; un verrou illisible bloque le lancement ; les fixtures prouvent les verrous Claude inchangés. | T2 | `spec.md:186` ; `agent_lock.py:111`, `:119`, `:201` |
+| Enfermement et fin des descendants | #473 choisit et sonde l'enfermement Codex, #479 celui de Kimi ; #475 établit que l'espace de PID ou le cgroup v2 est vide, y compris après un enfant `setsid`. Aucun mécanisme n'est prouvé : sans refus A2 et fin A3 démontrés, le lanceur refuse avant le ticket réel. | T2 | `spec.md:193-203` ; ADR-0001 |
+| Charges et déclenchement des hooks | #474 capture des événements Codex expurgés et prouve A6 et A7 avec et sans interface ; #479 installe le traducteur Kimi, #480 apporte les mêmes preuves. Le lanceur fixe le rôle ; charge ou rôle illisible, hook non déclenché, panne ou délai laissant passer l'effet interdit bloquent l'outil. Une capture ne prouve pas un refus. | T2 ; T5 pour un garde, fusion H1 | `spec.md:44-45` ; `guard_coder.py:511` |
+| Accès et offre Kimi | L'accès et son budget restent à l'humain et ne sont pas accordés ici. #480 interroge l'offre avec cet accès et prouve A8 ; d'ici là le cas Kimi est refusé (`ACCES_ABSENT` ou `OFFRE_ILLISIBLE`), sans modèle de remplacement. Le cas Codex n'attend pas. | T2 ; H3 pour le geste | `spec.md:138-141`, `:234-237` |
+| PR #467 | Avant chaque ticket à fichier partagé, son responsable vérifie les fichiers et l'état de #467 ; sans vérification il ne démarre pas. Sans #467 fusionnée ou fermée, ou sans le même travailleur, seul #470 peut partir. | T2 | `spec.md:227-233`, `:320` |
+| Preuves Windows et Claude | Après chaque unité : révision exacte, fixtures, suite Linux, validations, essai Claude avant et après. #478 consolide la part Claude et Codex, #481 celle de Kimi. Windows : exécution manuelle datée sur la même révision, sinon « non exécuté ». La révision finale ne remplace jamais le contrôle de chaque unité. | T2 | `spec.md:47` |
