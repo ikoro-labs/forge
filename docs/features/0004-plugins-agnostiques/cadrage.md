@@ -1,11 +1,10 @@
 ---
 feature: F-0004
 document: cadrage
-statut: en-revue
-# Acceptation historique, amendement à faire accepter :
-# accepte_par: ikoro-labs
-# accepte_le: 2026-11-30
-# accepte_via: agent-autonomy
+statut: accepte
+accepte_par: ikoro-labs
+accepte_le: 2026-12-01
+accepte_via: agent-autonomy
 taille: L
 destinataires: ikoro-labs (humain de la clé `accepting-human`) ; acceptation par `/forge:feature-accept`, lancée par le modèle sous la clé `agent-autonomy` une fois les points ouverts tranchés ; forge:qc relit
 contexte: forge (plugin) ; touchés : manifeste et marketplace, `skills/`, `agents/`, `hooks/hooks.json` et les hooks, les scripts lancés par les skills, gabarit `usine.md`, `docs/installation.md`, `docs/sessions.md`
