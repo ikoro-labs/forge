@@ -146,7 +146,7 @@ def zones_held(project: Path) -> set[str]:
                 fields = json.loads(raw.decode("utf-8"))
             except (UnicodeError, ValueError):
                 continue
-            if isinstance(fields, dict) and _invalid_trial_metadata(fields):
+            if isinstance(fields, dict) and (_invalid_trial_metadata(fields) or fields.get("kind") == "trial"):
                 raise LockHeld(f"the lock of ticket #{path.stem} has unreadable trial metadata")
         if lock is not None and (lock.alive or lock.kind == "trial"):
             zones.update(lock.zones)
@@ -207,12 +207,13 @@ def _peek(path: Path) -> bytes:
     return path.read_bytes()
 
 
-def _free(path: Path, dead: bytes, taker: int, missing_ok: bool = True) -> bool:
+def _free(path: Path, dead: bytes, taker: int, missing_ok: bool = True, skip_unreadable: bool = False) -> bool:
     """Remove the verified lock `dead` under its content mutex; refuse a changed lock.
 
     The right to remove is a mutex named by the lock's content, so that only one remover holds it: it
     then checks that the file still has the bytes it read, and only then removes it. A remover killed while
-    it holds the mutex leaves a stale one (its owner is dead), which the next taker steps over.
+    it holds the mutex leaves a stale one. A dead owner is stepped over; a release also steps over an unreadable
+    mutex, while a claim refuses it until its owner can be identified.
     """
     key = hashlib.blake2b(dead, digest_size=8).hexdigest()
     for number in range(MUTEXES):
@@ -220,7 +221,7 @@ def _free(path: Path, dead: bytes, taker: int, missing_ok: bool = True) -> bool:
         mine = json.dumps({"ticket": "takeover", "pid": taker, "start": handoff_header.process_start(taker)})
         if not _create(mutex, mine):
             owner = read(mutex)
-            if owner is None or owner.alive:
+            if (owner is None and not skip_unreadable) or (owner is not None and owner.alive):
                 return False
             continue
         try:
@@ -322,7 +323,7 @@ def release(project: Path, ticket: str) -> bool:
     lock = parse(raw)
     if lock is None or lock.kind == "trial":
         return False
-    return _free(path, raw, os.getpid(), missing_ok=False)
+    return _free(path, raw, os.getpid(), missing_ok=False, skip_unreadable=True)
 
 
 def release_trial(project: Path, ticket: str, attempt: str, pid: int | None = None) -> bool:
@@ -335,7 +336,7 @@ def release_trial(project: Path, ticket: str, attempt: str, pid: int | None = No
     lock = parse(raw)
     if lock is None or lock.kind != "trial" or lock.attempt != attempt or lock.pid != (pid or os.getpid()) or not lock.alive:
         return False
-    return _free(path, raw, os.getpid(), missing_ok=False)
+    return _free(path, raw, os.getpid(), missing_ok=False, skip_unreadable=True)
 
 
 def recover_trial(project: Path, ticket: str, attempt: str, pid: int | None = None) -> bool:
@@ -352,7 +353,7 @@ def recover_trial(project: Path, ticket: str, attempt: str, pid: int | None = No
     lock = parse(raw)
     if lock is None or lock.kind != "trial" or lock.attempt != attempt or lock.alive:
         return False
-    return _free(path, raw, pid or os.getpid())
+    return _free(path, raw, pid or os.getpid(), skip_unreadable=True)
 
 
 def session_pid() -> int | None:
@@ -425,8 +426,11 @@ def review_main(argv: list[str], sleep: Callable[[float], None], clock: Callable
     if argv[0] == "release-review":
         ok, reason = own(project, REVIEW, {pid})
         if ok:
-            release(project, REVIEW)
-        print(f"RELECTURE: {'tour de relecture libéré' if ok else 'rien à libérer : ' + reason}")
+            ok = release(project, REVIEW)
+            message = "tour de relecture libéré" if ok else "review turn was not released"
+        else:
+            message = "rien à libérer : " + reason
+        print(f"RELECTURE: {message}")
         return 0 if ok else 1
     code, reason = take_review(project, pid, wait, sleep, clock)
     print(f"RELECTURE: {reason}")
@@ -448,8 +452,8 @@ def main(argv: list[str], sleep: Callable[[float], None] = time.sleep, clock: Ca
     project, ticket = Path(handoff_header.main_checkout(Path(argv[1]))), argv[2]
     ok, reason = own(project, ticket, handoff_header.calling_session())
     if ok and argv[0] == "release":
-        release(project, ticket)
-        reason = f"verrou du ticket #{ticket} libéré"
+        ok = release(project, ticket)
+        reason = f"verrou du ticket #{ticket} libéré" if ok else f"ticket #{ticket} lock was not released"
     print(f"VERROU: {reason}")
     return 0 if ok else 1
 

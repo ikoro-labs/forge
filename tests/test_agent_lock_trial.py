@@ -1,5 +1,6 @@
 """F-0004 T1: trial locks persist until their owner or explicit recovery releases them."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -106,6 +107,21 @@ class TrialLock(unittest.TestCase):
         self.assertEqual(occupied(self.project), 1)
         self.assertEqual(zones_held(self.project), {"hooks", "tests"})
 
+    def test_trial_with_unreadable_pid_blocks_another_ticket_in_its_zone_with_a_free_slot(self) -> None:
+        path = lock_path(self.project, "470")
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({
+            "ticket": "470", "pid": "bad", "kind": "trial", "attempt": "attempt-1", "zones": ["hooks"],
+        }), encoding="utf-8")
+        self.assertEqual(occupied(self.project), 1)
+        with self.assertRaisesRegex(LockHeld, "unreadable trial metadata"):
+            zones_held(self.project)
+        dispatcher = Dispatcher(self.project, {}, mock.Mock(cap=2), mock.Mock(), mock.Mock(), mock.Mock())
+        with mock.patch.object(dispatcher, "command", return_value=None) as command:
+            self.assertFalse(dispatcher.start(471, {"number": 471, "labels": [{"name": "zone:hooks"}]}, None))
+        command.assert_not_called()
+        self.assertTrue(path.exists())
+
     def test_only_matching_attempt_releases_and_generic_release_cannot_remove_trial(self) -> None:
         claim_trial(self.project, "470", "attempt-1", os.getpid(), "forge-codex-trial")
         self.assertFalse(release(self.project, "470"))
@@ -119,6 +135,40 @@ class TrialLock(unittest.TestCase):
         path.parent.mkdir(parents=True)
         path.write_text("{broken", encoding="utf-8")
         self.assertFalse(release(self.project, "470"))
+        self.assertTrue(path.exists())
+
+    def test_release_recovers_after_an_interrupted_mutex_write(self) -> None:
+        path = claim(self.project, "470", os.getpid(), "forge-dispatch-470")
+        key = hashlib.blake2b(path.read_bytes(), digest_size=8).hexdigest()
+        mutex = path.with_name(f"{path.name}.takeover-{key}-0")
+        mutex.write_bytes(b"")
+        self.assertTrue(release(self.project, "470"))
+        self.assertFalse(path.exists())
+
+    def test_release_command_reports_a_lock_it_could_not_remove(self) -> None:
+        path = claim(self.project, "470", os.getpid(), "forge-dispatch-470")
+        key = hashlib.blake2b(path.read_bytes(), digest_size=8).hexdigest()
+        mutex = path.with_name(f"{path.name}.takeover-{key}-0")
+        mutex.write_text(json.dumps({"ticket": "takeover", "pid": os.getpid()}), encoding="utf-8")
+        with mock.patch("agent_lock.handoff_header.main_checkout", return_value=str(self.project)), \
+             mock.patch("agent_lock.handoff_header.calling_session", return_value={os.getpid()}), \
+             mock.patch("builtins.print") as output:
+            code = main(["release", str(self.project), "470"])
+        self.assertEqual(code, 1)
+        output.assert_called_once_with("VERROU: ticket #470 lock was not released")
+        self.assertTrue(path.exists())
+
+    def test_release_review_command_reports_a_turn_it_could_not_remove(self) -> None:
+        path = claim(self.project, "review", os.getpid(), "forge-qc")
+        key = hashlib.blake2b(path.read_bytes(), digest_size=8).hexdigest()
+        mutex = path.with_name(f"{path.name}.takeover-{key}-0")
+        mutex.write_text(json.dumps({"ticket": "takeover", "pid": os.getpid()}), encoding="utf-8")
+        with mock.patch("agent_lock.session_pid", return_value=os.getpid()), \
+             mock.patch("agent_lock.handoff_header.main_checkout_path", return_value=str(self.project)), \
+             mock.patch("builtins.print") as output:
+            code = main(["release-review", str(self.project)])
+        self.assertEqual(code, 1)
+        output.assert_called_once_with("RELECTURE: review turn was not released")
         self.assertTrue(path.exists())
 
     def test_generic_release_preserves_a_trial_that_replaces_the_checked_dispatch_lock(self) -> None:
