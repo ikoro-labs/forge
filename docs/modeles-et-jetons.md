@@ -115,6 +115,57 @@ Ces variables et la forme du champ `model` (un alias ou un identifiant) ont ét�
 Code 2.1.305. Une usine servie par un autre fournisseur, à travers une passerelle, n'a pas encore
 été essayée : l'usage des outils et le cache de prompt peuvent s'y comporter autrement.
 
+## Modèles des essais Codex et Kimi
+
+Le module `plugins/forge/scripts/adapter_models.py` résout la table G3 des essais F-0004.
+Il ne lance aucun agent. Les sept en-têtes Claude, le tick et `dispatch-command` restent
+ceux décrits plus haut ; Claude ne lit pas la clé `adapter-model`.
+
+| Niveau | Rôles ou mode | Claude | Codex | Kimi |
+| --- | --- | --- | --- | --- |
+| `fort` | coder, correction du tour 3 | opus | gpt-6-astra | k3.1-pro |
+| `courant` | coder aux tours 1 et 2, qc-conf, review-judge, review-recheck, product-owner, staff-engineer | sonnet | gpt-6.1-sol | k3-256k |
+| `leger` | qc-gate, coder en synchronisation sans conflit | haiku | gpt-6-luna | kimi-for-coding |
+
+Les efforts restent `high` pour coder, review-judge et staff-engineer, `medium` pour qc-conf,
+review-recheck et product-owner, `low` pour qc-gate. Kimi traduit `medium` en `high`.
+Synchronisation et escalade conservent l'effort `high` du coder. Ces équivalents sont les choix
+de la spec, sans preuve de qualité égale entre fournisseurs.
+
+Un projet peut remplacer un couple outil/niveau par une ligne libre et répétable de
+`docs/agents/usine.md` :
+
+```markdown
+- `adapter-model` : `codex | courant | gpt-6.1-sol`
+- `adapter-model` : `kimi | courant | k3-256k`
+```
+
+Exactement trois champs, outils `codex` ou `kimi`, niveaux `fort`, `courant`, `leger`, modèle
+non vide sans espace ni `|`. Deux lignes du même couple, même identiques, ou toute ligne invalide,
+même pour l'autre outil, rendent `CONFIG_INVALIDE` avant de lire l'offre. Le remplacement vaut
+pour tous les rôles de ce couple ; ni rôle, ni effort, ni argument de lancement ne le remplacent.
+Sans la clé, le remplacement est « sans objet (clé `adapter-model` absente) », jamais `PASS` ;
+G3 reste la table du plugin, et non une valeur implicite de clé.
+
+Le point d'entrée `resolve_at` résout la base en un commit, puis lit les deux fichiers de
+configuration à ce commit par `usine.read_config_at`. Les modifications du worktree n'y entrent
+pas. Il retourne explicitement outil, rôle, niveau, modèle, effort, version et commit. Le champ
+`replacement` vaut `None` sans la clé, `True` pour le couple remplacé, `False` pour un autre couple.
+Une base ou une configuration illisible rend `CONFIG_INVALIDE`.
+
+Chaque résolution appelle le lecteur d'offre de confiance fourni par le lanceur. Ce lecteur
+doit interroger l'outil installé et vérifier la disponibilité pour le compte courant, puis
+fournir sa version et les couples modèle/effort vérifiés. Aucun lecteur n'est installé par ce
+module : absent, en échec, illisible ou non vérifié, il rend `OFFRE_ILLISIBLE`. Une offre vérifiée
+sans le couple demandé rend `MODELE_ABSENT`, avec l'outil et l'identifiant demandés. Il n'y a ni
+cache ni modèle de remplacement automatique. Une page de documentation, un catalogue embarqué
+ou la seule liste des modèles configurés ne prouvent pas la disponibilité du compte.
+
+Éprouvé par des lecteurs d'offre fictifs et des dépôts Git jetables sous Linux. L'offre réelle
+Codex et celle de Kimi ne sont pas prouvées par ces tests ; le lecteur réel reste à brancher
+dans chaque lanceur avant tout essai. Aucun essai réel d'agent, aucune comparaison de qualité,
+aucun essai Claude avant/après et aucune exécution Windows ne sont revendiqués ici.
+
 ## Mesurer les jetons de chaque rôle
 
 `/forge:audit-jetons` compte les jetons que chaque rôle a dépensés sur le projet, par modèle et par

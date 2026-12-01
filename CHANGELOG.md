@@ -9,6 +9,16 @@ Ce dépôt a été recréé le 2026-10-23 ; l'ancien est `ikoro-labs/forge-archi
 numéros de PR et de ticket nus (`#38`) renvoient à l'ancien dépôt ; un renvoi au nouveau dépôt
 porte son nom (`ikoro-labs/forge#7`).
 
+## Non publié
+
+- Scripts : table G3 Codex/Kimi et résolution depuis une base figée par `adapter_models.py`
+  (ticket #472). La clé libre `adapter-model` remplace un couple outil/niveau ; configuration
+  invalide, modèle/effort absent ou offre non vérifiée refusent sans repli.
+- Tests : rôles, niveaux, efforts, remplacements et refus éprouvés avec des lecteurs fictifs
+  et des dépôts Git jetables sous Linux. Les sept en-têtes Claude restent inchangés.
+- Resté dehors : lecteur d'offre réel et essais d'agents, à brancher et prouver par outil dans
+  les lanceurs ; aucune disponibilité de compte ni preuve Windows ou Claude avant/après déduite.
+
 ## [1.28.0] - 2026-11-30
 
 Des bornes sur les agents, les parts et les PR (ikoro-labs/forge#424), une CI attendue sans modèle, et un répartiteur

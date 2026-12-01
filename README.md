@@ -168,6 +168,11 @@ protégés, les bornes et les plafonds) peuvent vivre dans un second fichier pro
 Une clé absente ne prend jamais de valeur par défaut : l'étape qui la lit se dit « sans objet »,
 jamais `PASS`. Une revue vaut donc ce que la configuration déclare.
 
+Pour les essais Codex et Kimi, la clé libre `adapter-model` remplace un couple outil/niveau
+de la table G3. La résolution exige une offre vérifiée pour le compte installé, sans repli ;
+les en-têtes Claude restent inchangés. Le contrat et les preuves encore manquantes sont dans
+[`docs/modeles-et-jetons.md`](docs/modeles-et-jetons.md#modèles-des-essais-codex-et-kimi).
+
 Quatre clés activent, une par une, les preuves d'écran d'un projet qui a une interface : captures sans
 écran, navigateur piloté (jamais en CI), commande de l'ordinateur (sur un poste dédié), vidéo ou GIF
 d'un parcours. Deux clés de plus rejouent le parcours voulu en CI : `journey-replay` (le contexte de CI,

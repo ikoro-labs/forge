@@ -47,6 +47,26 @@ bornes. Les autres clés, dites libres, restent dans `usine.md`.
 Chaque clé de ce gabarit est rangée d'un côté ou de l'autre : un test échoue sur une clé ajoutée
 sans classe.
 
+## Modèles des essais Codex et Kimi
+
+`adapter-model` est une clé libre et répétable de `docs/agents/usine.md` :
+`<outil> | <niveau> | <modèle>`, exactement trois champs. Outils : `codex`, `kimi` ;
+niveaux : `fort`, `courant`, `leger` (sans accent). Le modèle est non vide, sans espace ni `|`.
+Un couple outil/niveau ne figure qu'une fois ; une ligne invalide, même pour l'autre outil,
+rend `CONFIG_INVALIDE`. Un remplacement vaut pour tous les rôles de ce couple, sans remplacer
+l'effort. Claude ignore cette clé et garde ses en-têtes.
+
+- `adapter-model` : `codex | courant | gpt-6.1-sol`
+- `adapter-model` : `kimi | courant | k3-256k`
+
+Sans la clé, le remplacement est « sans objet (clé `adapter-model` absente) » et la table G3
+s'applique. Le lanceur lit la clé dans la base figée, jamais dans l'arbre modifié par l'agent.
+La résolution exige ensuite une offre vérifiée pour le compte et l'outil installés : un modèle
+ou effort absent rend `MODELE_ABSENT`, une offre non vérifiable rend `OFFRE_ILLISIBLE`, sans repli.
+Un catalogue, un cache ou une liste de modèles configurés ne prouvent pas cette disponibilité.
+La table, les efforts et les limites de preuve sont dans `docs/modeles-et-jetons.md` du dépôt
+du plugin. Cette clé ne lance aucun agent et ne change ni le tick ni `dispatch-command`.
+
 ## Personnes et décisions
 
 Les humains qui acceptent un document de feature et à qui reviennent les décisions réservées. Une

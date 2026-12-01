@@ -17,7 +17,7 @@ TEMPLATE = support.PLUGIN / "templates" / "usine.md"
 # is an ordinary PR. To add a key to the template, add it here, or to `usine.SENSITIVE_KEYS`.
 FREE_KEYS = frozenset(
     {
-        "agent-cache-dir", "architecture-check", "baselines", "browser-drive", "ci-replay",
+        "adapter-model", "agent-cache-dir", "architecture-check", "baselines", "browser-drive", "ci-replay",
         "ci-replay-light",
         "completion-column", "computer-use-host", "decision-matrix", "dependency-min-age", "dispatch-tick", "doc-cap",
         "doc-frontmatter", "doc-index", "domain-arbiter", "domain-owner", "domain-rules",
