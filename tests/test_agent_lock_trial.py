@@ -222,14 +222,22 @@ class TrialLock(unittest.TestCase):
     def test_invalid_trial_metadata_blocks_claim_and_reports_unreadable(self) -> None:
         path = lock_path(self.project, "470")
         path.parent.mkdir(parents=True)
-        for invalid in ({"kind": "other", "zones": ["hooks"]}, {"kind": "trial", "zones": "hooks"},
-                        {"kind": "trial", "zones": ["hooks", 7]}):
+        for invalid in (
+            {"attempt": "attempt-1", "zones": ["hooks"]},
+            {"kind": "dispatch", "attempt": "attempt-1", "zones": ["hooks"]},
+            {"kind": "other", "zones": ["hooks"]},
+            {"kind": "other", "attempt": "attempt-1", "zones": ["hooks"]},
+            {"kind": "trial", "attempt": "attempt-1", "zones": "hooks"},
+            {"kind": "trial", "attempt": "attempt-1", "zones": ["hooks", 7]},
+        ):
             with self.subTest(invalid=invalid):
                 path.write_text(json.dumps({"ticket": "470", "pid": 99999999, "start": "", "name": "trial",
-                                            "attempt": "attempt-1", **invalid}), encoding="utf-8")
+                                            **invalid}), encoding="utf-8")
                 before = path.read_bytes()
                 self.assertEqual(status(self.project, "470"), "unreadable")
                 self.assertEqual(occupied(self.project), 1)
+                with self.assertRaisesRegex(LockHeld, "unreadable trial metadata"):
+                    zones_held(self.project)
                 dispatcher = Dispatcher(self.project, {}, mock.Mock(cap=2), mock.Mock(), mock.Mock(), mock.Mock())
                 with mock.patch.object(dispatcher, "command", return_value=None) as command:
                     self.assertFalse(dispatcher.start(471, {"number": 471, "labels": []}, None))
@@ -270,12 +278,18 @@ class TrialLock(unittest.TestCase):
             self.assertFalse(dispatcher.start(471, {"number": 471, "labels": []}, None))
         output.assert_called_once_with("ZONE: #471 skipped: the lock of ticket #470 has unreadable trial metadata")
 
-    def test_legacy_dispatch_without_kind_keeps_its_zones_parsing(self) -> None:
-        raw = json.dumps({"ticket": "470", "pid": 99999999, "zones": "hooks"}).encode()
-        lock = parse(raw)
-        assert lock is not None
-        self.assertEqual(lock.kind, "dispatch")
-        self.assertEqual(lock.zones, ())
+    def test_readable_kind_and_attempt_combinations_keep_existing_parsing(self) -> None:
+        for metadata, zones, expected_kind, expected_attempt, expected_zones in (
+            ({}, "hooks", "dispatch", "", ()),
+            ({"kind": "dispatch"}, "hooks", "dispatch", "", ()),
+            ({"kind": "trial"}, ["hooks"], "trial", "", ("hooks",)),
+            ({"kind": "trial", "attempt": "attempt-1"}, ["hooks"], "trial", "attempt-1", ("hooks",)),
+        ):
+            with self.subTest(metadata=metadata):
+                raw = json.dumps({"ticket": "470", "pid": 99999999, "zones": zones, **metadata}).encode()
+                lock = parse(raw)
+                assert lock is not None
+                self.assertEqual((lock.kind, lock.attempt, lock.zones), (expected_kind, expected_attempt, expected_zones))
 
     def test_explicit_recovery_removes_only_matching_dead_attempt(self) -> None:
         path = claim_trial(self.project, "470", "attempt-1", 99999999, "forge-codex-trial")

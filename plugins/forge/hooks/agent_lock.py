@@ -75,7 +75,7 @@ def locks_dir(project: Path) -> Path:
 
 
 def _invalid_trial_metadata(fields: dict) -> bool:
-    if "attempt" in fields and "kind" not in fields:
+    if "attempt" in fields and fields.get("kind") != "trial":
         return True
     kind = fields.get("kind", "dispatch")
     if kind not in ("dispatch", "trial"):
