@@ -174,3 +174,6 @@ script de la 1.22.0, ou de la tête de `main` passé à `release.py` par `--essa
 - `human-collections` : ce dépôt ne publie aucune page dont l'humain écrit une collection ; `guard_human_data`
   ne refuse rien ici (« sans objet (clé `human-collections` absente) »), et le geste de l'humain qui la
   déclare est décrit dans `docs/usine-autonome.md`.
+- `merge-grant` : l'ajouter est un geste de l'humain (ticket #402), une fois la section 17 de la spec de F-0003
+  tenue. Sans la clé, `merge_grant.py` rend « sans objet (clé `merge-grant` absente) » et la fusion d'une PR
+  protégée reste à l'humain.

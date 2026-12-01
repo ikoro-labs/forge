@@ -4,7 +4,8 @@ Plugin hooks run for every agent, so this one first reads `agent_type` and lets 
 agent through. For the coder, it refuses, with the reason on stderr and exit code 2:
 
 - `gh pr merge` and `gh pr review`: qc judges and merges, through two agents the coder cannot
-  launch;
+  launch; `scripts/merge_grant.py`, which merges too, is refused the same way: a command that names
+  it is refused unless its raw text is a recognized simple read (`may_run_merge_grant`);
 - `gh issue close` and `gh issue edit`: the ticket's state, labels and assignees are
   `/forge:feature-build`'s, which is how it tells its claim from a human's (`agent-claimed`);
 - the qc skill, under its plugin name `forge:qc` as under a bare `qc`, which the coder would
@@ -44,6 +45,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 from collections.abc import Callable, Mapping
@@ -90,6 +92,15 @@ REFUSED_REVIEW = (
 )
 
 BOUNDED_RUN = "bounded_run.py"
+# The script that merges a protected PR on a verified click: `forge:qc` runs it, no guarded agent.
+# A word names it as a file (`merge_grant.py`, `x/merge_grant.pyc`) or as a module (`merge_grant`,
+# `-mmerge_grant`, `scripts.merge_grant`); `test_merge_grant.py` is another file.
+GRANT_NAME = re.compile(r"(?:^|[/\\=.:]|^-[a-z]*m)merge_grant(?![a-z0-9_])")
+GRANT_WORD_SPLIT = re.compile(r"[\s;&|()<>'\"`${},]+")
+REFUSED_GRANT = (
+    "`merge_grant.py` merges: forge:qc runs it, never the coder, whose own PR it could merge, nor a"
+    " judge, which never writes to GitHub; a command that names it must be a recognized simple read"
+)
 # The programs that start a suite on their own, the modules `-m` starts, and the programs that only
 # launch another one (`uv run pytest`, `timeout 900 pytest`, `python -m unittest`).
 SUITE_PROGRAMS = frozenset({"pytest", "py.test"})
@@ -107,6 +118,12 @@ CHECKS = frozenset(
     {"ruff", "mypy", "pyright", "flake8", "pylint", "black", "isort", "eslint", "prettier", "tsc"}
     | {"biome", "claude"}
 )
+# Only these literal, simple command forms are treated as reads of a named grant script.
+# A shell operator or expansion makes the whole command unproven, even if its first word is a reader.
+GRANT_SHELL_SYNTAX = re.compile(r"[$`<>&;(){}\[\]*?!#\\\n\r]")
+GRANT_FILE_READERS = frozenset({"cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "ls", "diff", "cmp", "nl"})
+GRANT_GIT_READS = frozenset({"diff", "show", "log", "grep", "status", "ls-files", "ls-tree", "cat-file"})
+GRANT_GH_READS = frozenset({("pr", "diff"), ("pr", "view"), ("pr", "checks"), ("issue", "view")})
 PLACEHOLDER = re.compile(r"\{[^}]*\}")
 SUITE_KEYS = ("ci-replay", "red-replay")
 BOUNDED_FORM = (
@@ -375,6 +392,40 @@ def _suite_refusal(command: str, config: Mapping[str, list[str]] | None) -> str 
     return None
 
 
+def may_run_merge_grant(command: str) -> bool:
+    """Refuse a literal grant name unless the raw command is a recognized simple read.
+
+    Shell syntax, assignments, launchers and unknown forms fail closed. A name assembled by the
+    shell, a different file that imports the script and a renamed copy contain no literal name.
+    """
+    if not any(GRANT_NAME.search(word) for word in GRANT_WORD_SPLIT.split(command.lower())):
+        return False
+    if GRANT_SHELL_SYNTAX.search(command):
+        return True
+    try:
+        parts = [shlex.split(part) for part in command.split("|")]
+    except ValueError:
+        return True
+    for words in parts:
+        if not words:
+            return True
+        program, args = words[0], words[1:]
+        if any(arg.startswith(("--output", "-o", "--exec", "--pre", "--in-place")) for arg in args):
+            return True
+        if program in GRANT_FILE_READERS:
+            continue
+        if program == "git" and args and args[0] in GRANT_GIT_READS:
+            if any(arg.startswith("-") and arg != "--" for arg in args[1:]):
+                return True
+            continue
+        if program == "gh" and tuple(args[:2]) in GRANT_GH_READS:
+            if any(arg.startswith("-") for arg in args[2:]):
+                return True
+            continue
+        return True
+    return False
+
+
 def _git_commands(command: str, cwd: str | None, root: str | None) -> str | None:
     """Why a git command is refused: its act, or a directory outside `root` when `root` is known."""
     here = cwd
@@ -456,6 +507,8 @@ def refusal(
         if isinstance(item, list) and (act := gh_act(item)) is not None:
             if reason := REFUSED_GH.get(act[:2]):
                 return reason
+    if may_run_merge_grant(command):
+        return REFUSED_GRANT
     if reason := _suite_refusal(command, config):
         return reason
     root = None
@@ -470,6 +523,7 @@ def refusal(
 # text this guard refuses with, never by the command. The first marker found wins.
 RULES = (
     ("`gh pr merge`: qc merges", "gh-pr-merge"),
+    ("`merge_grant.py` merges", "merge-grant-run"),
     ("`gh pr review`: qc judges", "gh-pr-review"),
     ("`gh issue close`", "gh-issue-close"),
     ("`gh issue edit`", "gh-issue-edit"),

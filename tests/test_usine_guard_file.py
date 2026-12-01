@@ -137,7 +137,7 @@ class SensitiveKeysAreReadInTheGuardFile(unittest.TestCase):
         guard = "".join(entry(key, f"guard-{key}") for key in sorted(SENSITIVE_KEYS))
         with project({GUARD_PATH: guard, USINE: "# Usine\n"}) as where:
             config = load(where)
-        self.assertEqual(len(SENSITIVE_KEYS), 32)
+        self.assertEqual(len(SENSITIVE_KEYS), 33)
         self.assertEqual({key: config.get(key) for key in SENSITIVE_KEYS}, {key: [f"guard-{key}"] for key in SENSITIVE_KEYS})
 
 

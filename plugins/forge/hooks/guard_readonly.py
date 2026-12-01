@@ -15,8 +15,11 @@ Plugin hooks run for every agent, so this one first reads `agent_type`. Two list
 A command behind a `--` (an outside tool's rewrite) is judged as a command too: by the gate's deny
 list, and, for a reader, when it names `git` or `gh`, even after a prefix a project allows.
 
-To both, Edit, Write, MultiEdit and NotebookEdit are refused. As in `guard_git`, this guards
-against an accident, not against intent. An event the hook cannot read is refused, and
+To both, a command that names `scripts/merge_grant.py` is refused unless its raw text is a
+recognized simple read (`guard_coder.may_run_merge_grant`): the script posts a status and merges.
+Edit, Write, MultiEdit
+and NotebookEdit are refused too. As in `guard_git`, this guards against an accident, not against
+intent. An event the hook cannot read is refused, and
 `hooks.json` turns any crash into a refusal.
 """
 
@@ -27,6 +30,7 @@ import sys
 from collections.abc import Iterable
 from pathlib import PurePosixPath
 
+from guard_coder import REFUSED_GRANT, may_run_merge_grant
 from guard_git import (
     GLOBAL_OPTIONS_WITH_VALUE,
     UNKNOWN,
@@ -283,6 +287,8 @@ def refusal(event: dict[str, object]) -> str | None:
     if tool not in ("Bash", "PowerShell"):
         return None
     command = str(tool_input.get("command", ""))
+    if may_run_merge_grant(command):
+        return REFUSED_GRANT
     if agent == GATE:
         return gate_refusal(command, _str(event.get("cwd")), str(project_root(event)))
     return reader_refusal(command, config.get("readonly-command", []))
@@ -295,6 +301,7 @@ def _str(value: object) -> str | None:
 # The refusals journal (`refusal_journal.py`): the name of each rule, found by a fixed phrase of the
 # text this guard refuses with, never by the command. The first marker found wins.
 RULES = (
+    ("`merge_grant.py` merges", "merge-grant-run"),
     ("hides the command it runs", "hidden-command"),
     (" by a redirection", "redirection"),
     ("writes a file by `--output`", "output-option"),
