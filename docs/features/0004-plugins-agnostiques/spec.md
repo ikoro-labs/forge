@@ -1,7 +1,10 @@
 ---
 feature: F-0004
 document: spec
-statut: en-revue
+statut: accepte
+accepte_par: ikoro-labs
+accepte_le: 2026-12-01
+accepte_via: agent-autonomy
 destinataires: relecture métier, puis agent d'implémentation
 base: b688e2e
 date: 2026-11-30
