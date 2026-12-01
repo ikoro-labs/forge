@@ -74,12 +74,22 @@ def locks_dir(project: Path) -> Path:
     return handoff_trigger.state_dir() / "dispatch" / "locks" / name
 
 
+def _invalid_trial_metadata(fields: dict) -> bool:
+    kind = fields.get("kind", "dispatch")
+    if kind not in ("dispatch", "trial"):
+        return True
+    zones = fields.get("zones")
+    return kind == "trial" and (not isinstance(zones, list) or any(not isinstance(zone, str) for zone in zones))
+
+
 def parse(raw: bytes) -> Lock | None:
     """The lock that `raw` holds, None when it cannot be read."""
     try:
         fields = json.loads(raw.decode("utf-8"))
         if not isinstance(fields, dict):
             return None  # valid JSON that is no object (`[]`, `1`, `"x"`, `null`) is no lock
+        if _invalid_trial_metadata(fields):
+            return None
         zones = fields.get("zones")
         return Lock(
             str(fields["ticket"]), int(fields["pid"]), str(fields.get("start") or ""), str(fields.get("name") or ""),
@@ -117,13 +127,25 @@ def held(project: Path) -> list[Lock]:
 def zones_held(project: Path) -> set[str]:
     """The zones held by live dispatch locks or any persistent trial lock.
 
-    A lock that cannot be read names no zone; it holds a place (`occupied`), not a zone.
+    A legacy lock that cannot be read names no zone; it holds a place (`occupied`), not a zone.
+    Invalid trial metadata blocks all zone launches because its held zones cannot be trusted.
     """
     zones: set[str] = set()
     for path in locks_dir(project).glob("*.json"):
         if path.stem == REVIEW:
             continue
-        lock = read(path)
+        try:
+            raw = _peek(path)
+        except OSError:
+            continue
+        lock = parse(raw)
+        if lock is None:
+            try:
+                fields = json.loads(raw.decode("utf-8"))
+            except (UnicodeError, ValueError):
+                continue
+            if isinstance(fields, dict) and _invalid_trial_metadata(fields):
+                raise LockHeld(f"the lock of ticket #{path.stem} has unreadable trial metadata")
         if lock is not None and (lock.alive or lock.kind == "trial"):
             zones.update(lock.zones)
     return zones
@@ -183,11 +205,11 @@ def _peek(path: Path) -> bytes:
     return path.read_bytes()
 
 
-def _free(path: Path, dead: bytes, taker: int) -> bool:
-    """Remove the dead lock `dead`, True when the way is free to create; False when another taker is on it.
+def _free(path: Path, dead: bytes, taker: int, missing_ok: bool = True) -> bool:
+    """Remove the verified lock `dead` under its content mutex; refuse a changed lock.
 
-    The right to remove is a mutex named by the dead lock's content, so that only one taker holds it: it
-    then checks that the file is still the dead lock it read, and only then removes it. A taker killed while
+    The right to remove is a mutex named by the lock's content, so that only one remover holds it: it
+    then checks that the file still has the bytes it read, and only then removes it. A remover killed while
     it holds the mutex leaves a stale one (its owner is dead), which the next taker steps over.
     """
     key = hashlib.blake2b(dead, digest_size=8).hexdigest()
@@ -204,7 +226,7 @@ def _free(path: Path, dead: bytes, taker: int) -> bool:
                 return False
             path.unlink()
         except FileNotFoundError:
-            pass
+            return missing_ok
         finally:
             mutex.unlink(missing_ok=True)
         return True
@@ -290,27 +312,28 @@ def own(project: Path, ticket: str, session: set[int]) -> tuple[bool, str]:
 
 def release(project: Path, ticket: str) -> bool:
     """Remove a dispatch lock. Trial locks require their attempt identity or explicit recovery."""
-    lock = read(lock_path(project, ticket))
+    path = lock_path(project, ticket)
+    try:
+        raw = _peek(path)
+    except OSError:
+        return False
+    lock = parse(raw)
     if lock is None or lock.kind == "trial":
         return False
-    try:
-        lock_path(project, ticket).unlink()
-    except FileNotFoundError:
-        return False
-    return True
+    return _free(path, raw, os.getpid(), missing_ok=False)
 
 
 def release_trial(project: Path, ticket: str, attempt: str, pid: int | None = None) -> bool:
     """Release a trial lock only from its owning attempt process."""
     path = lock_path(project, ticket)
-    lock = read(path)
+    try:
+        raw = _peek(path)
+    except OSError:
+        return False
+    lock = parse(raw)
     if lock is None or lock.kind != "trial" or lock.attempt != attempt or lock.pid != (pid or os.getpid()) or not lock.alive:
         return False
-    try:
-        path.unlink()
-    except FileNotFoundError:
-        return False
-    return True
+    return _free(path, raw, os.getpid(), missing_ok=False)
 
 
 def recover_trial(project: Path, ticket: str, attempt: str, pid: int | None = None) -> bool:

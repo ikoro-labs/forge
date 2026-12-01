@@ -19,9 +19,11 @@ from agent_lock import (
     lock_path,
     main,
     occupied,
+    parse,
     recover_trial,
     release,
     release_trial,
+    status,
     zones_held,
 )
 from dispatch import Dispatcher
@@ -118,6 +120,80 @@ class TrialLock(unittest.TestCase):
         path.write_text("{broken", encoding="utf-8")
         self.assertFalse(release(self.project, "470"))
         self.assertTrue(path.exists())
+
+    def test_generic_release_preserves_a_trial_that_replaces_the_checked_dispatch_lock(self) -> None:
+        path = claim(self.project, "470", os.getpid(), "forge-dispatch-470")
+        original_parse = parse
+        replaced = False
+
+        def swap_after_parse(raw: bytes):
+            nonlocal replaced
+            lock = original_parse(raw)
+            if not replaced:
+                replaced = True
+                replacement = path.with_name("replacement.json")
+                replacement.write_text(json.dumps({
+                    "ticket": "470", "pid": os.getpid(), "start": "", "name": "trial",
+                    "kind": "trial", "attempt": "attempt-2", "zones": ["hooks"],
+                }), encoding="utf-8")
+                os.replace(replacement, path)
+            return lock
+
+        with mock.patch("agent_lock.parse", side_effect=swap_after_parse):
+            self.assertFalse(release(self.project, "470"))
+        remaining = original_parse(path.read_bytes())
+        assert remaining is not None
+        self.assertEqual(remaining.attempt, "attempt-2")
+
+    def test_trial_release_preserves_a_new_attempt_that_replaces_the_checked_lock(self) -> None:
+        path = claim_trial(self.project, "470", "attempt-1", os.getpid(), "forge-codex-trial")
+        original_parse = parse
+        replaced = False
+
+        def swap_after_parse(raw: bytes):
+            nonlocal replaced
+            lock = original_parse(raw)
+            if not replaced:
+                replaced = True
+                replacement = path.with_name("replacement.json")
+                replacement.write_text(json.dumps({
+                    "ticket": "470", "pid": os.getpid(), "start": "", "name": "trial",
+                    "kind": "trial", "attempt": "attempt-2", "zones": ["tests"],
+                }), encoding="utf-8")
+                os.replace(replacement, path)
+            return lock
+
+        with mock.patch("agent_lock.parse", side_effect=swap_after_parse):
+            self.assertFalse(release_trial(self.project, "470", "attempt-1"))
+        remaining = original_parse(path.read_bytes())
+        assert remaining is not None
+        self.assertEqual(remaining.attempt, "attempt-2")
+
+    def test_invalid_trial_metadata_blocks_claim_and_reports_unreadable(self) -> None:
+        path = lock_path(self.project, "470")
+        path.parent.mkdir(parents=True)
+        for invalid in ({"kind": "other", "zones": ["hooks"]}, {"kind": "trial", "zones": "hooks"},
+                        {"kind": "trial", "zones": ["hooks", 7]}):
+            with self.subTest(invalid=invalid):
+                path.write_text(json.dumps({"ticket": "470", "pid": 99999999, "start": "", "name": "trial",
+                                            "attempt": "attempt-1", **invalid}), encoding="utf-8")
+                before = path.read_bytes()
+                self.assertEqual(status(self.project, "470"), "unreadable")
+                self.assertEqual(occupied(self.project), 1)
+                dispatcher = Dispatcher(self.project, {}, mock.Mock(cap=2), mock.Mock(), mock.Mock(), mock.Mock())
+                with mock.patch.object(dispatcher, "command", return_value=None) as command:
+                    self.assertFalse(dispatcher.start(471, {"number": 471, "labels": []}, None))
+                command.assert_not_called()
+                with self.assertRaises(LockHeld):
+                    claim(self.project, "470", os.getpid(), "forge-dispatch-470")
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_legacy_dispatch_without_kind_keeps_its_zones_parsing(self) -> None:
+        raw = json.dumps({"ticket": "470", "pid": 99999999, "zones": "hooks"}).encode()
+        lock = parse(raw)
+        assert lock is not None
+        self.assertEqual(lock.kind, "dispatch")
+        self.assertEqual(lock.zones, ())
 
     def test_explicit_recovery_removes_only_matching_dead_attempt(self) -> None:
         path = claim_trial(self.project, "470", "attempt-1", 99999999, "forge-codex-trial")
