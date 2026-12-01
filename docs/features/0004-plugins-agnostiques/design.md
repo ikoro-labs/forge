@@ -1,7 +1,10 @@
 ---
 feature: F-0004
 document: design
-statut: en-revue
+statut: accepte
+accepte_par: ikoro-labs
+accepte_le: 2026-12-01
+accepte_via: agent-autonomy
 destinataires: agent d'implémentation, relecture technique et produit
 adr: ADR-0001, ADR-0002, ADR-0003
 feature-tickets: 12
