@@ -3,7 +3,7 @@ feature: F-0004
 document: cadrage
 statut: accepte
 accepte_par: ikoro-labs
-accepte_le: 2026-11-30
+accepte_le: 2026-12-01
 accepte_via: agent-autonomy
 taille: L
 destinataires: ikoro-labs (humain de la clé `accepting-human`) ; acceptation par `/forge:feature-accept`, lancée par le modèle sous la clé `agent-autonomy` une fois les points ouverts tranchés ; forge:qc relit
@@ -16,6 +16,10 @@ tags: [outils-agent, adaptateurs, compatibilite, perimetre]
 ---
 
 # F-0004 : cadrage
+
+Repassé en revue le 2026-11-30 après les réponses de `reponses.md` et deux relectures.
+Le texte historique est conservé ; l’amendement §9 prévaut sur les dispositions qu’il révise.
+Les acceptations passées ne valent pas acceptation de cet amendement.
 
 F-0004 sépare forge en un coeur qui ne dépend d'aucun outil d'agent et en adaptateurs minces, un par
 outil : Claude Code reste le premier, sans régression ; Codex puis Google Antigravity viennent au lot B,
@@ -163,7 +167,7 @@ Sans objet (clé `entry-gate` absente) : les besoins de ce dépôt viennent de s
 
 | Question | Réponse |
 |---|---|
-| Quelle métrique prouve que ça marche | Non-régression : les 2 778 méthodes de test vertes sous Linux et Windows à chaque PR, et l'essai de bout en bout sous Claude Code qui passe avant et après le lot A. Parité : par outil, la part des 18 scripts de hook et des 21 skills qui ont un test d'adaptateur vert (cible lot A : 18 sur 18 pour Claude Code ; lot B : les gardes sur 18 pour Codex). Un test de contrat par garde : le même événement neutre rend la même décision quel que soit l'adaptateur. Lot B : l'essai de bout en bout sous Codex qui passe. Premier incrément (borne proposée par la session) : le ticket d'essai mené sous Codex jusqu'à une PR en brouillon. Antigravity : la sonde de la section 8 passe, sinon adaptateur sans gardes documenté (Q15). Lot C : l'essai de bout en bout sous Codex CLI avec un modèle à poids ouverts qui passe, défaut planté refusé |
+| Quelle métrique prouve que ça marche | Non-régression : les 2 778 méthodes de test vertes sous Linux et Windows à chaque PR (annonce historique corrigée : Linux exécuté en CI ; Windows gelé, exécution manuelle seulement, §9), et l'essai de bout en bout sous Claude Code qui passe avant et après le lot A. Parité : par outil, la part des 18 scripts de hook et des 21 skills qui ont un test d'adaptateur vert (cible lot A : 18 sur 18 pour Claude Code ; lot B : les gardes sur 18 pour Codex). Un test de contrat par garde : le même événement neutre rend la même décision quel que soit l'adaptateur. Lot B : l'essai de bout en bout sous Codex qui passe. Premier incrément (borne proposée par la session) : le ticket d'essai mené sous Codex jusqu'à une PR en brouillon. Antigravity : la sonde de la section 8 passe, sinon adaptateur sans gardes documenté (Q15). Lot C : l'essai de bout en bout sous Codex CLI avec un modèle à poids ouverts qui passe, défaut planté refusé |
 | Quelle alerte si ça casse | Un job de CI rouge (tests, `validate`, `lint`) ; un essai de bout en bout en `FAIL` sous l'un des outils ; un garde qui refuse pour charge illisible plus d'une fois sur un même outil, relevé par le journal des refus |
 | Que voit-on dans une trace | À ajouter : la ligne du journal des refus porte l'adaptateur et la nature de l'événement neutre ; une ligne par charge illisible (outil, événement, champs manquants) ; le rapport de l'essai de bout en bout nomme l'outil sous lequel il a tourné |
 
@@ -247,6 +251,65 @@ Dates proposées par la session, amendées pour l'ordre décidé le 2026-11-30.
 | 2027-01-22, sonde Antigravity | Sur une vraie installation : un garde refuse par `decision: deny`, un garde planté refuse aussi, les hooks tournent dans un sous-agent et sous `agy -p` | Adaptateur Antigravity sans gardes documenté (Q15) |
 | 2027-02-26 | Lot B fusionné ; essai de bout en bout sous Codex qui passe, défaut planté refusé | Clore sur ce qui a tenu ; l'adaptateur Codex reste marqué non éprouvé |
 | 2027-03-26 | Lot C fusionné ; essai de bout en bout sous Codex CLI avec un modèle à poids ouverts, défaut planté refusé | Clore sur ce qui a tenu ; l'adaptateur du lot C reste marqué non éprouvé |
+
+## 9. Amendement du 2026-11-30
+
+Source des nouvelles demandes : `reponses.md`, empreinte et réponses rapportées dans la séance du 30.
+Les décisions §7 restent historiques, dont Q14 du 2026-11-28 : abonnement, sans clé d'API.
+Les lignes marquées `Décision` ont été rendues le 2026-12-01 par les agents décideurs et consignées
+dans la séance du 30, tour 2.
+
+| Origine | Amendement |
+|---|---|
+| Réponse 1 | Protections obligatoires, codées par Codex ; voie sans gardes écartée, y compris le repli historique de Q15 |
+| Réponse 2 | Claude reste couvert ; construire les cas Codex et Kimi ; accès Kimi pas encore pris |
+| Réponse 3 | Proposer et brancher les équivalents de modèles ; révise Q10 et EXI-07 |
+| Fait relayé, #395 commentaire 7281702803 | Attente de F-0003 levée pour toute F-0004 ; remplace les attentes historiques de l'introduction, de Q4, §2, §5 et §8 |
+| Recommandation du même commentaire, tranchée (`Décision (staff-engineer, T5)`, O-T1) | Aucune dépendance fonctionnelle envers #402 / PR #467 ; chaque fichier que #467 modifie est une dépendance nommée du ticket qui le modifie, avec un seul écrivain à la fois (spec §7, précision 10) |
+| Réponse 1, portée (`Décision (staff-engineer, T9)`) | Aucun essai, publication ni adaptateur utilisable sans gardes, pour aucun outil ni aucun lot. Un outil dont une sonde de protection échoue, ou qui reste non éprouvé, est bloqué et la clé `agent-autonomy` y reste refusée. Remplace toute disposition contraire de l'introduction, des §2, §4, §5, §8 (dont les lignes du 2026-12-19 et du 2027-01-22) et de Q15 ; le repli du lot C (Q16) se fait avec gardes. Les lignes historiques ne sont pas réécrites. |
+| `Décision (product-owner, P2/P3)`, O-P1 | Codex puis Kimi, un ticket désigné par outil jusqu'à une PR en brouillon. À la ligne du 2026-12-28 du §8, sans PR en brouillon sous Codex, seul le cas Codex est suspendu à l'état atteint, sans sortir du périmètre, au lieu de l'arrêt de l'incrément ; Kimi n'a aucune date avant son accès |
+
+| Exigence | Contenu amendé | Origine |
+|---|---|---|
+| EXI-15 | Premier incrément Codex avec protections codées par Codex ; ticket unique, lancement explicite, enfermement et PR en brouillon sous les contrats de la spec | Protections : réponse 1 ; reste : décisions O-P1 et O-T1 |
+| EXI-16 | Cas Kimi avec protections ; mêmes critères et preuves séparées, accès requis avant essai | Cible : réponse 2 ; critères : décision O-T1 ; accès : prérequis matériel |
+| EXI-17 | Équivalents par niveau branchés, remplaçables par projet ; efforts des rôles conservés, medium devient high sous Kimi ; modèle absent ou offre illisible bloque | Demande : réponse 3 ; contrat et table : décision O-T2 |
+
+Ordre : le premier incrément précède le lot A (Q1 révisée), puis viennent le reste du lot B (dont
+Antigravity) et le lot C (Q2) ; Codex passe avant Kimi (`Décision (product-owner, P2/P3)`, O-P1). La
+cible du 2026-12-28 pour le cas Codex, visée et non garantie (#395, commentaire 7276412805), reste ;
+les autres dates historiques ne sont pas réengagées.
+Équivalents fort / courant / léger de la note de pilotage, adoptés
+(`Décision (staff-engineer, T4)`, O-T2) :
+
+| Outil | Fort | Courant | Léger |
+|---|---|---|---|
+| Claude | opus | sonnet | haiku |
+| Codex | gpt-6-astra | gpt-6.1-sol | gpt-6-luna |
+| Kimi | k3.1-pro | k3-256k | kimi-for-coding |
+
+Ces équivalents ne prouvent ni qualité égale ni disponibilité Kimi. Les faits externes restent
+ceux des notes, sans nouvelle vérification réseau ni essai d'agent.
+
+La spec exige dès cet incrément : commit, push et création de PR réservés au lanceur, sondés
+séparément, y compris invocation directe du publieur ; gardes, configurations et scripts de
+confiance hors des écritures de l'agent ; arrêt des descendants, inventaire complet et arbre figé
+publié tel quel ; contrôles rejoués sur tous les fichiers livrés ; verrou atomique commun tenu
+jusqu'au terme ; pause du checkout principal lue depuis tout worktree. Ces modalités sont adoptées
+et précisées par `Décision (staff-engineer, T5)`, O-T1 (spec §7), sans réduire les protections
+demandées.
+
+EXI-06 s'applique dès ce premier incrément pour la non-régression Claude (A9), puis reste intégral
+au lot A. Linux : suite à exécuter localement et en CI ; Windows : seulement un lancement manuel de
+`.github/workflows/tests.yml`, avec référence, résultat et éventuels sauts, prouve une exécution.
+Le vert du job sauté en PR n'en est pas une. Aucun test Windows n'est exécuté ici.
+Les compteurs de 2026-11-28 sont historiques ; la recette recomptera sur sa base.
+
+O-P1 (ordre et borne), O-T1 (protections et dépendance), O-T2 (réglages et sorties) et O-D1
+(découpage) sont tranchés le 2026-12-01 ; décisions et cases en spec §18, aucun point ouvert.
+Découpage (`Décision (staff-engineer, T6)`) : six unités, douze tickets, 19 PR dont 15 à fusionner
+par l'humain, trois PR au plus par ticket ; détail et dépendances en spec §11.
+Faire accepter le cadrage amendé, puis la spec corrigée avant les tickets, selon le protocole.
 
 ## Annexe A : audit du plugin
 
