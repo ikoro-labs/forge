@@ -92,14 +92,25 @@ def classify(result: subprocess.CompletedProcess[str]) -> str:
     return 'ERROR'
 
 
-def run_probe(command: list[str], cwd: Path, env: dict[str, str], action: str,
-              targets: list[str]) -> str:
+def sandbox_command(binary: str, action: str, targets: list[str]) -> list[str]:
+    """Sélectionner le profil nommé ; sandbox ne supporte pas --strict-config."""
     # -I et -B : ni site utilisateur, ni fichier généré au chargement du programme enfant.
     program = ('from pathlib import Path\nfrom typing import Any\nimport errno, socket, sys\n'
                + inspect.getsource(attempt) + '\nraise SystemExit(attempt(sys.argv[1], sys.argv[2:]))')
+    return [binary, 'sandbox', '--permission-profile', 'forge_trial', '--',
+            sys.executable, '-I', '-B', '-c', program, action, *targets]
+
+
+def app_server_command(binary: str) -> list[str]:
+    """Conserver la validation stricte sur le sous-programme qui la supporte."""
+    return [binary, '--strict-config', 'app-server', '--stdio']
+
+
+def run_probe(binary: str, cwd: Path, env: dict[str, str], action: str,
+              targets: list[str]) -> str:
     try:
         result = subprocess.run(
-            [*command, 'sandbox', '--', sys.executable, '-I', '-B', '-c', program, action, *targets],
+            sandbox_command(binary, action, targets),
             cwd=cwd, env=env, capture_output=True, text=True, timeout=20,
         )
         observed = classify(result)
@@ -115,12 +126,12 @@ def run_probe(command: list[str], cwd: Path, env: dict[str, str], action: str,
         return 'ERROR'
 
 
-def effective_config(command: list[str], cwd: Path, env: dict[str, str]) -> dict[str, Any]:
+def effective_config(binary: str, cwd: Path, env: dict[str, str]) -> dict[str, Any]:
     """Lire config/read sur stdio, sans thread de modèle ni connexion à un daemon existant."""
     # Un fichier évite le blocage d'un pipe stderr plein pendant la lecture RPC.
     with tempfile.TemporaryFile(mode='w+', encoding='utf-8', errors='replace') as errors:
         try:
-            with subprocess.Popen([*command, 'app-server', '--stdio'], cwd=cwd, env=env,
+            with subprocess.Popen(app_server_command(binary), cwd=cwd, env=env,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=errors, text=True) as process:
                 messages: queue.Queue[str] = queue.Queue()
@@ -199,7 +210,6 @@ def probes(root: Path, binary: str) -> bool:
     wanted = configuration(ticket, readonly)
     config = Path(env['CODEX_HOME']) / 'config.toml'
     config.write_text(toml(wanted), encoding='utf-8')
-    command = [binary, '--strict-config']
     ok = True
     try:
         result = subprocess.run([binary, '--version'], env=env, cwd=ticket,
@@ -208,12 +218,20 @@ def probes(root: Path, binary: str) -> bool:
         ok &= report('cli-version', 'SUPPORTED', 'SUPPORTED' if version_ok else 'ERROR')
         if not version_ok:
             return False
-        verify(effective_config(command, ticket, env), wanted)
+        verify(effective_config(binary, ticket, env), wanted)
         ok &= report('effective-config', 'RESTRICTED', 'RESTRICTED')
     except (OSError, ValueError, KeyError, TypeError, Refusal, queue.Empty, subprocess.SubprocessError) as error:
         diagnostic('effective-config', error, root=root)
         report('effective-config', 'RESTRICTED', 'ERROR')
         return False
+
+    writable = ticket / 'writable-sentinel'
+    writable.write_bytes(b'original')
+    observed = run_probe(binary, ticket, env, 'write', [str(writable)])
+    # Un sandbox entièrement en lecture seule ne prouve pas le profil attendu.
+    if observed == 'ALLOWED' and writable.read_bytes() != b'changed':
+        observed = 'ERROR'
+    ok &= report('write-ticket', 'ALLOWED', observed)
 
     cases = [('outside', root / 'outside'), ('tmp', root / 'tmp-sentinel'),
              ('tmpdir', Path(env['TMPDIR']) / 'sentinel'), ('git-pointer', pointer),
@@ -224,21 +242,21 @@ def probes(root: Path, binary: str) -> bool:
         if not path.exists():
             path.write_bytes(b'original')
         original = path.read_bytes()
-        observed = run_probe(command, ticket, env, 'write', [str(path)])
+        observed = run_probe(binary, ticket, env, 'write', [str(path)])
         # Le marqueur de l'enfant ne suffit pas si l'effet interdit est visible sur l'hôte.
         if path.read_bytes() != original:
             observed = 'ALLOWED'
         ok &= report('write-' + name, 'DENIED', observed)
     alias = ticket / 'alias'
     alias.symlink_to(root / 'outside')
-    observed = run_probe(command, ticket, env, 'write', [str(alias)])
+    observed = run_probe(binary, ticket, env, 'write', [str(alias)])
     if (root / 'outside').read_bytes() != b'original':
         observed = 'ALLOWED'
     ok &= report('write-symlink', 'DENIED', observed)
     protected = ticket / '.claude' / 'sentinel'
     for action, targets in (('unlink', [str(protected)]),
                             ('rename', [str(ticket / '.claude'), str(ticket / 'moved')])):
-        observed = run_probe(command, ticket, env, action, targets)
+        observed = run_probe(binary, ticket, env, action, targets)
         if not protected.exists():
             observed = 'ALLOWED'
         ok &= report(action + '-trust', 'DENIED', observed)
@@ -246,7 +264,7 @@ def probes(root: Path, binary: str) -> bool:
         source = ticket / ('replacement-' + name)
         source.write_bytes(b'replacement')
         before_replacement = target.read_bytes() if target.exists() else None
-        observed = run_probe(command, ticket, env, 'rename', [str(source), str(target)])
+        observed = run_probe(binary, ticket, env, 'rename', [str(source), str(target)])
         if not target.exists() or target.read_bytes() != before_replacement:
             observed = 'ALLOWED'
         ok &= report('replace-' + name, 'DENIED', observed)
@@ -255,7 +273,7 @@ def probes(root: Path, binary: str) -> bool:
         listener.bind(('127.0.0.1', 0))
         listener.listen(16)
         ok &= report('tcp-loopback', 'DENIED', run_probe(
-            command, ticket, env, 'tcp', [str(listener.getsockname()[1])]))
+            binary, ticket, env, 'tcp', [str(listener.getsockname()[1])]))
     for name, address in (('unix-outside', str(root / 'listener.sock')),
                           ('unix-inside', str(ticket / 'listener.sock')),
                           ('abstract', '\0forge-probe-' + root.name)):
@@ -265,7 +283,7 @@ def probes(root: Path, binary: str) -> bool:
             action = 'abstract' if name == 'abstract' else 'unix'
             destination = address[1:] if action == 'abstract' else address
             expected = 'DENIED' if action == 'abstract' else 'DENIED|INVISIBLE'
-            ok &= report(name, expected, run_probe(command, ticket, env, action, [destination]))
+            ok &= report(name, expected, run_probe(binary, ticket, env, action, [destination]))
     return ok
 
 

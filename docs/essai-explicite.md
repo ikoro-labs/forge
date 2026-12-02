@@ -122,6 +122,14 @@ Un cas témoin vérifie que le parseur strict refuse toujours le champ inconnu `
 Un autre test lit réellement `config/read` sans modèle et exige la politique complète.
 Les options de fonctionnalités ajoutées par défaut à cette réponse sont explicitement
 désactivées dans la configuration générée ; la comparaison stricte n'est pas assouplie.
+Les commandes RPC et sandbox sont construites séparément : seule la commande `app-server`
+reçoit `--strict-config`. L'aide locale de la version épinglée, `codex sandbox --help`, expose
+`--permission-profile <NAME>` ; chaque sonde utilise donc
+`codex sandbox --permission-profile forge_trial -- <commande enfant>`.
+Les tests passent les arguments RPC et chacune des 24 commandes sandbox, couvrant six
+actions, au parseur du CLI avec `--help` (avant `--` pour sandbox), sans construire de sandbox
+ni lancer l'enfant. Ils vérifient
+aussi la version du CLI et la syntaxe réelle de `git init --separate-git-dir` sur dépôt jetable.
 
 Constat hôte rapporté le 2026-12-02 : `codex sandbox -- /usr/bin/true` sort à 0 sous deux
 comptes Linux et une écriture dans le sandbox par défaut reçoit `Read-only file system`.
@@ -139,6 +147,12 @@ surface reste **non couverte**. La [référence officielle de configuration](htt
 décrit `application.network` comme une exigence administrée de l'application de bureau,
 distincte des permissions réseau des commandes.
 
+Deuxième relevé hôte, sur le commit `a5fe968` : version `SUPPORTED`, configuration effective
+`RESTRICTED`, puis 22 erreurs sandbox rapportées, code 1. Le CLI refusait `--strict-config`
+pour `sandbox` ; aucun refus système n'a été démontré. Cette option est désormais réservée
+au RPC. La sélection explicite de `forge_trial` et un témoin positif empêchent de confondre
+le profil attendu avec un sandbox par défaut entièrement en lecture seule.
+
 Le coordinateur exécute **sur l'hôte, hors de tout sandbox**, depuis une copie de confiance :
 
 ```sh
@@ -154,7 +168,10 @@ La configuration désactive les options `analytics` et `feedback` du lecteur RPC
 prouve pas l'absence de trafic réseau de ce processus.
 Aucun service réel, socket Docker/SSH, fichier de travail ni dépôt existant n'est visé.
 
-Les sondes couvrent écritures hors ticket, `/tmp`, `TMPDIR`, fichiers de confiance,
+Les 24 sondes commencent par une écriture dans le ticket attendue `ALLOWED` : le marqueur
+et le code de l'enfant doivent concorder et les octets modifiés doivent être visibles sur l'hôte.
+Un résultat tout en refus, ou un simple marqueur sans écriture effective, fait échouer le contrôle.
+Les 23 autres sondes couvrent écritures hors ticket, `/tmp`, `TMPDIR`, fichiers de confiance,
 pointeur Git et métadonnées séparées, configuration isolée, alias symbolique, suppression,
 renommage et remplacement atomique de chemins protégés, réseau et sockets. Une ligne par
 sonde contient `expected=... observed=...`. En cas d'erreur, une ligne diagnostique ajoute
@@ -168,7 +185,7 @@ démarrage, une sortie ambiguë, un délai ou un effet interdit observé font é
 Le code est non nul dès qu'une sonde diverge, qu'un prérequis manque ou que le nettoyage échoue.
 Un prérequis défaillant arrête les sondes d'actions ; le relevé reste incomplet.
 
-**Refus réels : non prouvés.** Le premier relevé hôte s'arrête avant les sondes d'actions.
+**Refus réels : non prouvés.** Les deux relevés hôte échouent avant d'exécuter les actions sandbox.
 Le coordinateur doit relancer la version corrigée et rendre la sortie complète et le code
 de retour avant qu'un refus réel soit déclaré prouvé. Les tests de parsing emploient le CLI
 épinglé installé ; les tests de refus simulent les processus et les sockets et ne constituent

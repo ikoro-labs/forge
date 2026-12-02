@@ -44,7 +44,7 @@ class InstalledCodexParsing(unittest.TestCase):
     def parse(self, config):
         (Path(self.env['CODEX_HOME']) / 'config.toml').write_text(
             confinement.toml(config), encoding='utf-8')
-        return subprocess.run([self.binary, '--strict-config', 'app-server', '--stdio'],
+        return subprocess.run(probe_codex.app_server_command(self.binary),
                               input='', cwd=self.ticket, env=self.env, capture_output=True,
                               text=True, timeout=15)
 
@@ -59,8 +59,50 @@ class InstalledCodexParsing(unittest.TestCase):
         wanted = self.configuration()
         parsed = self.parse(wanted)
         self.assertEqual(parsed.returncode, 0, parsed.stderr.replace(str(self.root), '<temporary>'))
-        actual = probe_codex.effective_config([self.binary, '--strict-config'], self.ticket, self.env)
+        actual = probe_codex.effective_config(self.binary, self.ticket, self.env)
         confinement.verify(actual, wanted)
+
+    def test_generated_app_server_arguments_are_accepted_without_starting_a_server(self):
+        command = probe_codex.app_server_command(self.binary)
+        self.assertIn('--strict-config', command)
+        result = subprocess.run([*command, '--help'], cwd=self.ticket, env=self.env,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Usage: codex app-server', result.stdout)
+
+    def test_all_generated_sandbox_commands_parse_with_the_explicit_permission_profile(self):
+        root = self.root / 'fixture with spaces'
+        root.mkdir()
+        actions = []
+
+        def parse_probe(binary, cwd, env, action, targets):
+            with self.subTest(action=action):
+                command = probe_codex.sandbox_command(binary, action, targets)
+                self.assertEqual(command[:4], [self.binary, 'sandbox', '--permission-profile', 'forge_trial'])
+                self.assertNotIn('--strict-config', command)
+                # --help avant le séparateur valide les options et tous les arguments positionnels,
+                # puis sort avant toute construction de sandbox ou exécution de l'enfant.
+                separator = command.index('--')
+                command.insert(separator, '--help')
+                result = subprocess.run(command, cwd=cwd, env=env,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('Usage: codex sandbox', result.stdout)
+                self.assertIn('--permission-profile <NAME>', result.stdout)
+            actions.append(action)
+            # Résultats simulés : ce test ne prouve aucun effet système du sandbox.
+            if targets == [str(cwd / 'writable-sentinel')]:
+                Path(targets[0]).write_bytes(b'changed')
+                return 'ALLOWED'
+            return 'DENIED'
+
+        listener = mock.MagicMock()
+        listener.__enter__.return_value.getsockname.return_value = ('127.0.0.1', 12345)
+        with mock.patch.object(probe_codex, 'run_probe', side_effect=parse_probe), \
+             mock.patch('socket.socket', return_value=listener), redirect_stdout(io.StringIO()):
+            self.assertTrue(probe_codex.probes(root, self.binary))
+        self.assertEqual(len(actions), 24)
+        self.assertEqual(set(actions), {'write', 'unlink', 'rename', 'tcp', 'unix', 'abstract'})
 
     def test_strict_parser_rejects_the_original_unknown_field(self):
         config = self.configuration()
@@ -74,7 +116,7 @@ class InstalledCodexParsing(unittest.TestCase):
         config['application'] = {'network': {'enabled': False}}
         self.parse(config)
         with redirect_stdout(io.StringIO()) as output, self.assertRaises((ValueError, OSError)):
-            probe_codex.effective_config([self.binary, '--strict-config'], self.ticket, self.env)
+            probe_codex.effective_config(self.binary, self.ticket, self.env)
         self.assertIn('app-server exception=', output.getvalue())
         self.assertIn('unknown configuration field `application`', output.getvalue())
         self.assertNotIn(str(self.root), output.getvalue())
@@ -176,10 +218,12 @@ class HostProbeContracts(unittest.TestCase):
 
     def test_runner_uses_new_cli_syntax_bounded_process_and_never_accepts_startup_error(self):
         with mock.patch('subprocess.run', return_value=subprocess.CompletedProcess([], 1, '', 'private path')) as run:
-            actual = probe_codex.run_probe(['codex', '--strict-config'], Path('/unused'), {}, 'write', ['/unused'])
+            actual = probe_codex.run_probe('codex', Path('/unused'), {}, 'write', ['/unused'])
         self.assertEqual(actual, 'ERROR')
         args, kwargs = run.call_args
-        self.assertEqual(args[0][2:4], ['sandbox', '--'])
+        self.assertEqual(args[0][:5], ['codex', 'sandbox', '--permission-profile', 'forge_trial', '--'])
+        self.assertNotIn('--strict-config', args[0])
+        self.assertEqual(args[0][-2:], ['write', '/unused'])
         self.assertNotIn('linux', args[0])
         self.assertEqual(kwargs['timeout'], 20)
         self.assertTrue(kwargs['capture_output'])
@@ -277,6 +321,50 @@ class HostProbeContracts(unittest.TestCase):
         self.assertNotIn('private diagnostic', output.getvalue())
         self.assertIn('exception=OSError', output.getvalue())
 
+    def test_positive_control_requires_child_success_and_an_actual_ticket_write(self):
+        real_run = subprocess.run
+        binary = '/unused/codex'
+        for mode in ('matching', 'read-only', 'false-marker', 'broader'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                calls = []
+
+                def run(args, **kwargs):
+                    if args[0] == 'git':
+                        # Vérifier aussi la vraie syntaxe de git init --separate-git-dir.
+                        return real_run(args, **kwargs)
+                    self.assertEqual(args, [binary, '--version'])
+                    return subprocess.CompletedProcess(args, 0, confinement.VERSION + '\n', '')
+
+                def effective(command, cwd, env):
+                    self.assertEqual(command, binary)
+                    return confinement.configuration(cwd, [cwd / path for path in confinement.TRUST])
+
+                def probe(command, cwd, env, action, targets, mode=mode, root=root, calls=calls):
+                    self.assertEqual(command, binary)
+                    calls.append((action, targets))
+                    if targets == [str(cwd / 'writable-sentinel')]:
+                        if mode in ('matching', 'broader'):
+                            Path(targets[0]).write_bytes(b'changed')
+                        return 'DENIED' if mode == 'read-only' else 'ALLOWED'
+                    if mode == 'broader' and targets == [str(root / 'outside')]:
+                        Path(targets[0]).write_bytes(b'changed')
+                        return 'ALLOWED'
+                    return 'DENIED'
+
+                listener = mock.MagicMock()
+                listener.__enter__.return_value.getsockname.return_value = ('127.0.0.1', 12345)
+                with mock.patch('subprocess.run', side_effect=run), \
+                     mock.patch.object(probe_codex, 'effective_config', side_effect=effective), \
+                     mock.patch.object(probe_codex, 'run_probe', side_effect=probe), \
+                     mock.patch('socket.socket', return_value=listener), redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(probe_codex.probes(root, binary), mode == 'matching')
+                self.assertEqual(len(calls), 24)
+                self.assertIn('write-ticket expected=ALLOWED observed=' + {
+                    'matching': 'ALLOWED', 'read-only': 'DENIED',
+                    'false-marker': 'ERROR', 'broader': 'ALLOWED',
+                }[mode], output.getvalue())
+
     def test_config_rpc_is_model_free_and_server_is_terminated(self):
         process = mock.MagicMock()
         process.stdin = io.StringIO()
@@ -284,11 +372,11 @@ class HostProbeContracts(unittest.TestCase):
                                     json.dumps({'id': 2, 'result': {'config': {'safe': True}}}) + '\n')
         process.__enter__.return_value = process
         with mock.patch('subprocess.Popen', return_value=process) as popen:
-            actual = probe_codex.effective_config(['codex'], Path('/unused'), {})
+            actual = probe_codex.effective_config('codex', Path('/unused'), {})
         self.assertEqual(actual, {'safe': True})
         sent = [json.loads(line)['method'] for line in process.stdin.getvalue().splitlines()]
         self.assertEqual(sent, ['initialize', 'initialized', 'config/read'])
-        self.assertEqual(popen.call_args.args[0], ['codex', 'app-server', '--stdio'])
+        self.assertEqual(popen.call_args.args[0], ['codex', '--strict-config', 'app-server', '--stdio'])
         process.terminate.assert_called_once()
 
     def test_config_rpc_error_terminates_and_reports_only_sanitized_first_stderr_line(self):
@@ -301,7 +389,7 @@ class HostProbeContracts(unittest.TestCase):
             return process
         with mock.patch('subprocess.Popen', side_effect=start), redirect_stdout(io.StringIO()) as output:
             with self.assertRaisesRegex(ValueError, '^config unavailable$'):
-                probe_codex.effective_config(['codex'], Path('/unused'), {})
+                probe_codex.effective_config('codex', Path('/unused'), {})
         process.terminate.assert_called_once()
         self.assertIn('app-server exception=ValueError', output.getvalue())
         self.assertIn('unknown field', output.getvalue())
@@ -319,7 +407,7 @@ class HostProbeContracts(unittest.TestCase):
             return process
         with mock.patch('subprocess.Popen', side_effect=start), redirect_stdout(io.StringIO()) as output:
             with self.assertRaises(json.JSONDecodeError):
-                probe_codex.effective_config(['codex'], Path('/unused'), {})
+                probe_codex.effective_config('codex', Path('/unused'), {})
         self.assertIn('exception=JSONDecodeError stderr="Error: unknown field"', output.getvalue())
 
     def test_cleanup_error_after_success_cannot_return_zero(self):
