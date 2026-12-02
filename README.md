@@ -116,7 +116,12 @@ L'[essai explicite Codex ou Kimi](docs/essai-explicite.md) prépare un seul tick
 consigne son état terminal. Il refuse encore tout agent réel faute de preuves de protection ;
 le tick et `agent-autonomy` ne le lancent pas.
 Le même guide décrit la politique Codex et les sondes sans modèle que le coordinateur
-exécute sur l'hôte, hors sandbox ; leurs refus réels restent à prouver.
+exécute sur l'hôte, hors sandbox : 26 résultats conformes sont rapportés pour les commandes,
+les autres preuves restent requises.
+
+Les [hooks Codex et leurs sondes hôte](docs/essai-explicite.md#hooks-codex-et-sondes-hôte-474)
+utilisent un fournisseur local déterministe sans modèle. Le lanceur conserve
+`PREUVE_ABSENTE` avant les preuves réelles.
 
 - Claude Code.
 - [uv](https://docs.astral.sh/uv/) : chaque hook se lance par `uv run`. Sans lui, les gardes ne
