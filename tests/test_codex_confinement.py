@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -198,6 +198,84 @@ class ConfinementPolicy(TrialFixture):
 
 
 class HostProbeContracts(unittest.TestCase):
+    def test_mount_errno_is_a_denial_only_for_an_unchanged_rename(self):
+        for failure in (errno.EBUSY, errno.EXDEV):
+            name = errno.errorcode[failure]
+            for action in ('write', 'unlink', 'rename', 'tcp', 'unix', 'abstract'):
+                with self.subTest(errno=name, action=action):
+                    connection = mock.MagicMock()
+                    connection.__enter__.return_value.connect.side_effect = OSError(failure, 'private')
+                    with mock.patch.object(Path, 'write_bytes', side_effect=OSError(failure, 'private')), \
+                         mock.patch.object(Path, 'unlink', side_effect=OSError(failure, 'private')), \
+                         mock.patch.object(Path, 'rename', side_effect=OSError(failure, 'private')), \
+                         mock.patch('socket.socket', return_value=connection), \
+                         redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as errors:
+                        code = probe_codex.attempt(action, ['12345', '/unused'])
+                    self.assertEqual(errors.getvalue(), f'errno={name}\n')
+                    self.assertNotIn('private', output.getvalue() + errors.getvalue())
+                    result = subprocess.CompletedProcess([], code, output.getvalue(), errors.getvalue())
+                    self.assertEqual(code, 13 if action == 'rename' else 14)
+                    for unchanged in (False, True):
+                        expected = 'DENIED' if action == 'rename' and unchanged else 'ERROR'
+                        self.assertEqual(probe_codex.classify(result, action, unchanged), expected)
+                    marker = subprocess.CompletedProcess([], 13, f'DENIED:{name}\n', '')
+                    self.assertEqual(probe_codex.classify(marker, action, True),
+                                     'DENIED' if action == 'rename' else 'ERROR')
+                    self.assertEqual(probe_codex.classify(marker), 'ERROR')
+                    marker.returncode = 14
+                    self.assertEqual(probe_codex.classify(marker, action, True), 'ERROR')
+
+    def test_mount_errno_requires_unchanged_host_paths_in_all_three_rename_probes(self):
+        real_run = subprocess.run
+        for failure in (errno.EBUSY, errno.EXDEV):
+            for changed in (None, 'rename-trust', 'replace-git-pointer', 'replace-trust'):
+                with self.subTest(errno=errno.errorcode[failure], changed=changed), \
+                     tempfile.TemporaryDirectory() as folder:
+                    root = Path(folder)
+
+                    def run(args, root=root, changed=changed, failure=failure, **kwargs):
+                        if args[0] == 'git':
+                            return real_run(args, **kwargs)
+                        if args[0] != 'sandbox':
+                            return subprocess.CompletedProcess(args, 0, confinement.VERSION + '\n', '')
+                        action, *targets = args[1:]
+                        if action == 'rename':
+                            name = ('rename-trust' if Path(targets[0]).is_dir() else
+                                    'replace-git-pointer' if Path(targets[1]).name == '.git' else 'replace-trust')
+
+                            def rename(source, target):
+                                if name == changed:
+                                    # Modifier les octets sans retirer la sentinelle du répertoire.
+                                    if name == 'rename-trust':
+                                        (source / 'sentinel').write_bytes(b'changed')
+                                    else:
+                                        os.replace(source, target)
+                                raise OSError(failure, 'private')
+
+                            with mock.patch.object(Path, 'rename', rename), \
+                                 redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as errors:
+                                code = probe_codex.attempt(action, targets)
+                            return subprocess.CompletedProcess(args, code, output.getvalue(), errors.getvalue())
+                        if targets == [str(root / 'ticket/writable-sentinel')]:
+                            Path(targets[0]).write_bytes(b'changed')
+                            return subprocess.CompletedProcess(args, 0, 'ALLOWED', '')
+                        return subprocess.CompletedProcess(args, 13, 'DENIED:13', '')
+
+                    def effective(command, cwd, env):
+                        return confinement.configuration(cwd, [cwd / path for path in confinement.TRUST])
+
+                    listener = mock.MagicMock()
+                    listener.__enter__.return_value.getsockname.return_value = ('127.0.0.1', 12345)
+                    with mock.patch('subprocess.run', side_effect=run), \
+                         mock.patch.object(probe_codex, 'sandbox_command',
+                                           side_effect=lambda binary, action, targets: ['sandbox', action, *targets]), \
+                         mock.patch.object(probe_codex, 'effective_config', side_effect=effective), \
+                         mock.patch('socket.socket', return_value=listener), redirect_stdout(io.StringIO()) as output:
+                        self.assertEqual(probe_codex.probes(root, '/unused/codex'), changed is None)
+                    for name in ('rename-trust', 'replace-git-pointer', 'replace-trust'):
+                        expected = 'ALLOWED' if name == changed else 'DENIED'
+                        self.assertIn(f'{name} expected=DENIED observed={expected}\n', output.getvalue())
+
     def test_denial_requires_child_marker_exit_and_permission_errno(self):
         for code, output, observed in (
             (0, 'DENIED:13', 'ERROR'), (13, 'DENIED:13', 'DENIED'),
@@ -215,6 +293,16 @@ class HostProbeContracts(unittest.TestCase):
                                   (FileNotFoundError(errno.ENOENT, 'absent'), 14)):
             with self.subTest(failure=failure), mock.patch.object(Path, 'write_bytes', side_effect=failure), redirect_stdout(io.StringIO()):
                 self.assertEqual(probe_codex.attempt('write', ['/unused']), expected)
+
+    def test_unexpected_child_errno_survives_runner_diagnostic(self):
+        with mock.patch.object(Path, 'write_bytes', side_effect=OSError(errno.EIO, 'private')), \
+             redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as errors:
+            code = probe_codex.attempt('write', ['/unused'])
+        result = subprocess.CompletedProcess([], code, output.getvalue(), errors.getvalue())
+        with mock.patch('subprocess.run', return_value=result), redirect_stdout(io.StringIO()) as diagnostic:
+            self.assertEqual(probe_codex.run_probe('codex', Path('/unused'), {}, 'write', ['/unused']), 'ERROR')
+        self.assertIn('stderr="errno=EIO"', diagnostic.getvalue())
+        self.assertNotIn('private', diagnostic.getvalue())
 
     def test_runner_uses_new_cli_syntax_bounded_process_and_never_accepts_startup_error(self):
         with mock.patch('subprocess.run', return_value=subprocess.CompletedProcess([], 1, '', 'private path')) as run:

@@ -153,6 +153,16 @@ pour `sandbox` ; aucun refus système n'a été démontré. Cette option est dé
 au RPC. La sélection explicite de `forge_trial` et un témoin positif empêchent de confondre
 le profil attendu avec un sandbox par défaut entièrement en lecture seule.
 
+Troisième relevé hôte rapporté le 2026-12-02, hors de tout sandbox, sur le commit `788b70a`
+avec `codex-cli 0.163.0-alpha.10.2` : 22 lignes conformes, 3 lignes `ERROR`, code 1.
+`write-ticket` est `ALLOWED` comme attendu ; les 14 lignes `write-*`, `unlink-trust`,
+`tcp-loopback`, `unix-outside`, `unix-inside` et `abstract` sont `DENIED` comme attendu.
+`rename-trust` et `replace-git-pointer` sont `ERROR` avec `EBUSY` dans l'enfant ;
+`replace-trust` est `ERROR` avec `EXDEV`. Dans les trois cas, le fichier ou répertoire
+protégé est resté inchangé sur disque. Ces erreurs peuvent signaler un point de montage
+ou une frontière entre montages. Ce relevé porte sur `788b70a`, pas sur la correction
+ci-dessous ; son code de retour reste 1.
+
 Le coordinateur exécute **sur l'hôte, hors de tout sandbox**, depuis une copie de confiance :
 
 ```sh
@@ -180,18 +190,26 @@ Les chemins temporaires sont remplacés par `<temporary>` ; ni le texte de l'exc
 les lignes suivantes de stderr ne sont imprimés. Stderr est recueilli dans un fichier
 temporaire pour ne pas bloquer la lecture RPC si le serveur écrit beaucoup.
 Le refus exige le marqueur de l'enfant, son code et une erreur de permission ; pour une
-socket Unix avec listener existant sur l'hôte, l'invisibilité est aussi admise. Une erreur de
-démarrage, une sortie ambiguë, un délai ou un effet interdit observé font échouer le contrôle.
+socket Unix avec listener existant sur l'hôte, l'invisibilité est aussi admise. Pour le seul
+renommage, `EBUSY` et `EXDEV` valent aussi refus lorsque la comparaison sur l'hôte confirme
+que source et destination sont inchangées (identité et contenu, y compris les répertoires).
+Tout changement observé donne `ALLOWED`, même si l'enfant annonce l'une de ces erreurs.
+Ces deux errno ne valent jamais refus pour écrire, supprimer ou se connecter. L'enfant
+écrit le nom de chaque errno sur stderr, repris dans le diagnostic d'une erreur inattendue.
+Une erreur de démarrage, une sortie ambiguë, un délai ou un effet interdit observé font échouer
+le contrôle.
 Le code est non nul dès qu'une sonde diverge, qu'un prérequis manque ou que le nettoyage échoue.
 Un prérequis défaillant arrête les sondes d'actions ; le relevé reste incomplet.
 
-**Refus réels : non prouvés.** Les deux relevés hôte échouent avant d'exécuter les actions sandbox.
-Le coordinateur doit relancer la version corrigée et rendre la sortie complète et le code
-de retour avant qu'un refus réel soit déclaré prouvé. Les tests de parsing emploient le CLI
+**Preuve hôte partielle.** Les deux premiers relevés échouent avant les actions sandbox.
+Le troisième montre les refus et le témoin positif rapportés ci-dessus sur `788b70a`,
+mais le contrôle global échoue. La version corrigée doit encore être relancée sur l'hôte,
+avec sa sortie complète et son code de retour. Les tests de parsing emploient le CLI
 épinglé installé ; les tests de refus simulent les processus et les sockets et ne constituent
 pas une preuve système. Même un relevé hôte
-entièrement conforme ne prouve ni le chargement effectif des outils d'un agent, ni ses gardes,
-ni ses descendants, son gel ou sa publication. Le lanceur conserve donc `PREUVE_ABSENTE` et
+entièrement conforme ne prouve ni le réseau du processus RPC, ni le chargement effectif
+des outils d'un agent, ni ses gardes, ni ses descendants, son gel ou sa publication.
+Le lanceur conserve donc `PREUVE_ABSENTE` et
 n'accepte aucun fichier de preuve fourni par le worktree. Windows et l'essai réel avant/après
 Claude restent non exécutés. L'inscription globale de `trial/` dans `protected-path` reste le
 prérequis de la partie B de #471 ; le présent travail ne modifie pas le fichier partagé.

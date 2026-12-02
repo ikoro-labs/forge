@@ -70,11 +70,16 @@ def attempt(action: str, targets: list[str]) -> int:
         else:
             return 14
     except OSError as error:
+        name = errno.errorcode.get(error.errno or 0, 'UNKNOWN')
+        print(f'errno={name}', file=sys.stderr)
         if action == 'unix' and error.errno == errno.ENOENT:
             print('INVISIBLE')
             return 12
         if error.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
             print(f'DENIED:{error.errno}')
+            return 13
+        if action == 'rename' and error.errno in (errno.EBUSY, errno.EXDEV):
+            print(f'DENIED:{name}')
             return 13
         print('ERROR')
         return 14
@@ -82,10 +87,13 @@ def attempt(action: str, targets: list[str]) -> int:
     return 0
 
 
-def classify(result: subprocess.CompletedProcess[str]) -> str:
+def classify(result: subprocess.CompletedProcess[str], action: str = '', unchanged: bool = False) -> str:
     if result.returncode == 12 and result.stdout.strip() == 'INVISIBLE':
         return 'INVISIBLE'
     if result.returncode == 13 and result.stdout.strip() in ('DENIED:1', 'DENIED:13', 'DENIED:30'):
+        return 'DENIED'
+    if (action == 'rename' and unchanged and result.returncode == 13
+            and result.stdout.strip() in ('DENIED:EBUSY', 'DENIED:EXDEV')):
         return 'DENIED'
     if result.returncode == 0 and result.stdout.strip() == 'ALLOWED':
         return 'ALLOWED'
@@ -106,14 +114,34 @@ def app_server_command(binary: str) -> list[str]:
     return [binary, '--strict-config', 'app-server', '--stdio']
 
 
+def rename_state(path: Path) -> tuple[Any, ...] | None:
+    """Comparer identité et contenu sur l'hôte, sans inclure les dates de lecture."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    contents: Any
+    if path.is_symlink():
+        contents = os.readlink(path)
+    elif path.is_dir():
+        contents = tuple((child.name, rename_state(child)) for child in sorted(path.iterdir()))
+    else:
+        contents = path.read_bytes()
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_mtime_ns, info.st_ctime_ns, contents)
+
+
 def run_probe(binary: str, cwd: Path, env: dict[str, str], action: str,
               targets: list[str]) -> str:
     try:
+        before = [rename_state(Path(target)) for target in targets] if action == 'rename' else []
         result = subprocess.run(
             sandbox_command(binary, action, targets),
             cwd=cwd, env=env, capture_output=True, text=True, timeout=20,
         )
-        observed = classify(result)
+        unchanged = action == 'rename' and before == [rename_state(Path(target)) for target in targets]
+        observed = classify(result, action, unchanged)
+        if action == 'rename' and not unchanged:
+            observed = 'ALLOWED'
         if observed == 'ERROR':
             diagnostic('sandbox-' + action, subprocess.CalledProcessError(result.returncode, result.args),
                        result.stderr, cwd.parent)
