@@ -79,6 +79,10 @@ un effet inconnu, un descendant vivant ou un nettoyage incomplet conserve le ver
 Aucune relance ni reprise automatique : l'humain doit prouver la fin des processus et
 rapprocher les effets avant la reprise manuelle prévue par le verrou commun.
 
+Adapter cleanup is attempted even if recording the `nettoyage` step fails, including on
+`ENOSPC`. A successful cleanup cannot turn that write failure into success or release the
+lock. If the terminal record also cannot be written, the launcher raises the write error.
+
 ## Preuves et limites
 
 Tests sur dépôts Git jetables et adaptateurs simulés sous Linux : racine, pause,

@@ -1,5 +1,6 @@
 """One explicit trial owns its lock, cleanup and durable terminal outcome."""
 
+import errno
 import json
 from unittest import mock
 
@@ -132,6 +133,39 @@ class TrialLifecycle(TrialFixture):
         self.assertTrue(lock_path(self.root, "471").exists())
         result = self.launch()
         self.assertEqual(result.record["erreur"], "VERROU_OCCUPE")
+
+    def test_cleanup_is_attempted_even_when_recording_cleanup_runs_out_of_space(self) -> None:
+        for persistent in (False, True):
+            with self.subTest(persistent=persistent):
+                adapter = mock.Mock(spec=Adapter)
+                adapter.cleanup.return_value = True
+
+                def execute(context: Context) -> None:
+                    context.agent_started = True
+                    context.record["effets"]["pr"] = "draft-reference"
+
+                adapter.execute.side_effect = execute
+                save = Context.save
+                failed = False
+
+                def disk_full(context: Context, persistent=persistent, save=save) -> None:
+                    nonlocal failed
+                    if (persistent and failed) or (context.record["etape"] == "nettoyage" and not failed):
+                        failed = True
+                        raise OSError(errno.ENOSPC, "No space left on device")
+                    save(context)
+
+                with mock.patch.object(Context, "save", disk_full):
+                    if persistent:
+                        with self.assertRaises(OSError) as caught:
+                            self.launch(adapter)
+                        self.assertEqual(caught.exception.errno, errno.ENOSPC)
+                    else:
+                        result = self.launch(adapter)
+                        self.assertEqual((result.code, result.record["erreur"]), (3, "NETTOYAGE_ECHOUE"))
+                self.assertTrue(lock_path(self.root, "471").exists())
+                lock_path(self.root, "471").unlink()
+                adapter.cleanup.assert_called_once()
 
     def test_cli_requires_explicit_arguments_and_cannot_select_an_adapter(self) -> None:
         from trial.cli import main
