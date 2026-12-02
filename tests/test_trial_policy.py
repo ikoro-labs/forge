@@ -1,5 +1,8 @@
 """Trial preflight uses immutable policy and the verified main checkout."""
 
+import os
+import unittest
+
 import support  # noqa: F401
 from agent_lock import lock_path
 from trial.policy import Refusal, Request, prepare
@@ -22,6 +25,24 @@ class TrialPreparation(TrialFixture):
         (self.root / ".claude/PAUSED").touch()
         with self.assertRaisesRegex(Refusal, "PAUSE"):
             self.prepare()
+
+    @unittest.skipUnless(os.name == "posix", "directory search permissions require POSIX")
+    def test_unsearchable_pause_directory_refuses_preparation(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("root bypasses directory search permissions")
+        folder = self.root / ".claude"
+        folder.mkdir()
+        pause = folder / "PAUSED"
+        pause.touch()
+        original_mode = folder.stat().st_mode
+        try:
+            folder.chmod(0o600)
+            with self.assertRaises(PermissionError):
+                pause.lstat()
+            with self.assertRaisesRegex(Refusal, "PAUSE"):
+                self.prepare()
+        finally:
+            folder.chmod(original_mode)
 
     def test_no_git_metadata_refuses_without_falling_back_to_cwd(self) -> None:
         self.request = Request(self.home, "471", "codex", self.base)

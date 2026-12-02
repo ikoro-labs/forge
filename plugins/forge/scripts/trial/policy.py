@@ -66,9 +66,15 @@ def control_root(worktree: Path) -> Path:
 
 
 def paused(root: Path) -> bool:
-    """A broken pause symlink still stops the launcher."""
+    """Only a missing pause is safe; broken symlinks and unreadable state stop launches."""
     path = root / ".claude" / "PAUSED"
-    return path.exists() or path.is_symlink()
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise Refusal("PAUSE") from error
+    return True
 
 
 def validate_config(config: Mapping[str, list[str]]) -> int | None:
