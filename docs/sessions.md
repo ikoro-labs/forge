@@ -12,6 +12,11 @@ suivante quand son contexte est plein. Le résumé est dans le
 
 ## Règles communes
 
+Pour préparer un essai Codex ou Kimi, la clé libre `adapter-model` se lit dans la base figée,
+jamais dans le worktree mutable ni dans une variable de session. Sa table, ses efforts et la
+vérification de l'offre sont décrits dans [Modèles et jetons](modeles-et-jetons.md#modèles-des-essais-codex-et-kimi).
+Le résolveur ne lance aucune session et ne modifie pas la passation Claude.
+
 Ce que suit toute session d'un projet qui utilise l'usine, interactive ou de fond
 (ikoro-labs/forge#4). Le contenu du plugin la porte (`feature-build`, étape 0, le relais de la
 passation et le hook `SessionStart`) ; chaque projet la reçoit à sa montée d'épingle.
