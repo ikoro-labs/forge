@@ -112,6 +112,10 @@ passes, what is out of reach and what was tried:
 
 ## Prérequis
 
+L'[essai explicite Codex ou Kimi](docs/essai-explicite.md) prépare un seul ticket désigné et
+consigne son état terminal. Il refuse encore tout agent réel faute de preuves de protection ;
+le tick et `agent-autonomy` ne le lancent pas.
+
 - Claude Code.
 - [uv](https://docs.astral.sh/uv/) : chaque hook se lance par `uv run`. Sans lui, les gardes ne
   s'appliquent pas, sauf ceux des agents, qui refusent alors chaque appel qu'ils filtrent.

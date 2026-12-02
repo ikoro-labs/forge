@@ -5,3 +5,4 @@
 /plugins/forge/hooks/guard_* @sunderland-labs
 /plugins/forge/hooks/usine.py* @sunderland-labs
 /docs/agents/usine-gardes.md* @sunderland-labs
+/plugins/forge/scripts/trial/ @sunderland-labs
