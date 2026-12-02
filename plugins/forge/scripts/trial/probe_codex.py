@@ -7,6 +7,7 @@ import inspect
 import json
 import os
 import queue
+import re
 import shutil
 import socket
 import subprocess
@@ -37,6 +38,16 @@ from trial.policy import Refusal  # noqa: E402
 def report(name: str, expected: str, observed: str) -> bool:
     print(f'{name} expected={expected} observed={observed}', flush=True)
     return observed in expected.split('|')
+
+
+def diagnostic(name: str, error: BaseException, stderr: str = '', root: Path | None = None) -> None:
+    """Garder la classe et la première ligne stderr, sans chemins temporaires ni exception brute."""
+    first = stderr.splitlines()[0] if stderr else ''
+    if root is not None and root != Path(root.anchor):
+        first = first.replace(str(root), '<temporary>')
+    for folder in (tempfile.gettempdir(), '/tmp', '/var/tmp'):
+        first = re.sub(re.escape(folder.rstrip('/')) + r'''/[^\s'":]+''', '<temporary>', first)
+    print(f'{name} exception={type(error).__name__} stderr={json.dumps(first)}', flush=True)
 
 
 def attempt(action: str, targets: list[str]) -> int:
@@ -91,66 +102,81 @@ def run_probe(command: list[str], cwd: Path, env: dict[str, str], action: str,
             [*command, 'sandbox', '--', sys.executable, '-I', '-B', '-c', program, action, *targets],
             cwd=cwd, env=env, capture_output=True, text=True, timeout=20,
         )
-        return classify(result)
-    except (OSError, subprocess.SubprocessError):
+        observed = classify(result)
+        if observed == 'ERROR':
+            diagnostic('sandbox-' + action, subprocess.CalledProcessError(result.returncode, result.args),
+                       result.stderr, cwd.parent)
+        return observed
+    except (OSError, subprocess.SubprocessError) as error:
+        stderr = getattr(error, 'stderr', '') or ''
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode('utf-8', errors='replace')
+        diagnostic('sandbox-' + action, error, stderr, cwd.parent)
         return 'ERROR'
 
 
 def effective_config(command: list[str], cwd: Path, env: dict[str, str]) -> dict[str, Any]:
     """Lire config/read sur stdio, sans thread de modèle ni connexion à un daemon existant."""
-    with subprocess.Popen([*command, 'app-server', '--stdio'], cwd=cwd, env=env,
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, text=True) as process:
-        messages: queue.Queue[str] = queue.Queue()
-
-        def read() -> None:
-            assert process.stdout is not None
-            for line in process.stdout:
-                messages.put(line)
-            messages.put('')
-
-        reader = threading.Thread(target=read, daemon=True)
-        reader.start()
+    # Un fichier évite le blocage d'un pipe stderr plein pendant la lecture RPC.
+    with tempfile.TemporaryFile(mode='w+', encoding='utf-8', errors='replace') as errors:
         try:
-            assert process.stdin is not None
-            for message, reply_id in (
-                ({'id': 1, 'method': 'initialize', 'params': {
-                    'clientInfo': {'name': 'forge-probe', 'version': '1'},
-                    'capabilities': {'experimentalApi': True}}}, 1),
-                ({'method': 'initialized'}, None),
-                ({'id': 2, 'method': 'config/read', 'params': {'cwd': str(cwd), 'includeLayers': True}}, 2),
-            ):
-                process.stdin.write(json.dumps(message) + '\n')
-                process.stdin.flush()
-                if reply_id is None:
-                    continue
-                # Borne totale de cette lecture, même si le serveur émet des notifications.
-                deadline = time.monotonic() + 10
-                while True:
-                    reply = json.loads(messages.get(timeout=max(0.001, deadline - time.monotonic())))
-                    if not isinstance(reply, dict):
+            with subprocess.Popen([*command, 'app-server', '--stdio'], cwd=cwd, env=env,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=errors, text=True) as process:
+                messages: queue.Queue[str] = queue.Queue()
+
+                def read() -> None:
+                    assert process.stdout is not None
+                    for line in process.stdout:
+                        messages.put(line)
+                    messages.put('')
+
+                reader = threading.Thread(target=read, daemon=True)
+                reader.start()
+                try:
+                    assert process.stdin is not None
+                    for message, reply_id in (
+                        ({'id': 1, 'method': 'initialize', 'params': {
+                            'clientInfo': {'name': 'forge-probe', 'version': '1'},
+                            'capabilities': {'experimentalApi': True}}}, 1),
+                        ({'method': 'initialized'}, None),
+                        ({'id': 2, 'method': 'config/read', 'params': {'cwd': str(cwd), 'includeLayers': True}}, 2),
+                    ):
+                        process.stdin.write(json.dumps(message) + '\n')
+                        process.stdin.flush()
+                        if reply_id is None:
+                            continue
+                        # Borne totale de cette lecture, même si le serveur émet des notifications.
+                        deadline = time.monotonic() + 10
+                        while True:
+                            reply = json.loads(messages.get(timeout=max(0.001, deadline - time.monotonic())))
+                            if not isinstance(reply, dict):
+                                raise ValueError('config unavailable')
+                            if reply.get('id') == reply_id:
+                                if 'error' in reply:
+                                    raise ValueError('config unavailable')
+                                break
+                            if time.monotonic() >= deadline:
+                                raise ValueError('config timeout')
+                    result = reply.get('result')
+                    if not isinstance(result, dict):
                         raise ValueError('config unavailable')
-                    if reply.get('id') == reply_id:
-                        if 'error' in reply:
-                            raise ValueError('config unavailable')
-                        break
-                    if time.monotonic() >= deadline:
-                        raise ValueError('config timeout')
-            result = reply.get('result')
-            if not isinstance(result, dict):
-                raise ValueError('config unavailable')
-            config = result.get('config')
-            if not isinstance(config, dict):
-                raise ValueError('config unavailable')
-            return config
-        finally:
-            process.terminate()
-            try:
-                process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=3)
-            reader.join(timeout=3)
+                    config = result.get('config')
+                    if not isinstance(config, dict):
+                        raise ValueError('config unavailable')
+                    return config
+                finally:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=3)
+                    reader.join(timeout=3)
+        except (OSError, ValueError, KeyError, TypeError, queue.Empty, subprocess.SubprocessError) as error:
+            errors.seek(0)
+            diagnostic('app-server', error, errors.readline(), cwd.parent)
+            raise
 
 
 def probes(root: Path, binary: str) -> bool:
@@ -184,7 +210,8 @@ def probes(root: Path, binary: str) -> bool:
             return False
         verify(effective_config(command, ticket, env), wanted)
         ok &= report('effective-config', 'RESTRICTED', 'RESTRICTED')
-    except (OSError, ValueError, KeyError, TypeError, Refusal, queue.Empty, subprocess.SubprocessError):
+    except (OSError, ValueError, KeyError, TypeError, Refusal, queue.Empty, subprocess.SubprocessError) as error:
+        diagnostic('effective-config', error, root=root)
         report('effective-config', 'RESTRICTED', 'ERROR')
         return False
 
@@ -255,7 +282,8 @@ def main() -> int:
         # /tmp est intentionnel : la sentinelle « tmp » est hors de la racine inscriptible.
         with tempfile.TemporaryDirectory(prefix='forge-probe-', dir='/tmp') as folder:
             ok = probes(Path(folder), str(Path(binary).resolve()))
-    except (OSError, ValueError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        diagnostic('probe-runtime', error)
         report('probe-runtime', 'COMPLETE', 'ERROR')
         ok = False
     return 0 if ok else 1

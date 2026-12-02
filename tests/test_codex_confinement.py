@@ -1,12 +1,14 @@
-"""Confinement policy contracts, without starting Codex or a real sandbox."""
+"""Confinement contracts and model-free CLI parsing, without a real sandbox."""
 
 import copy
 import errno
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -17,6 +19,66 @@ from trial import codex_confinement as confinement
 from trial import probe_codex
 from trial.policy import Refusal
 from trial_support import TrialFixture
+
+
+class InstalledCodexParsing(unittest.TestCase):
+    def setUp(self):
+        binary = shutil.which('codex')
+        if binary is None:
+            self.skipTest('CLI Codex absent')
+        self.binary = str(Path(binary).resolve())
+        temporary = tempfile.TemporaryDirectory(prefix='forge-config-')
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.ticket = self.root / 'ticket'
+        self.ticket.mkdir()
+        self.env = confinement.environment(self.root / 'isolated')
+        for key in ('CODEX_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'TMPDIR'):
+            Path(self.env[key]).mkdir(parents=True, exist_ok=True)
+        version = subprocess.run([self.binary, '--version'], cwd=self.ticket, env=self.env,
+                                 capture_output=True, text=True, timeout=10)
+        self.assertEqual(version.returncode, 0)
+        if version.stdout.strip() != confinement.VERSION:
+            self.skipTest('Version du CLI différente de la version épinglée')
+
+    def parse(self, config):
+        (Path(self.env['CODEX_HOME']) / 'config.toml').write_text(
+            confinement.toml(config), encoding='utf-8')
+        return subprocess.run([self.binary, '--strict-config', 'app-server', '--stdio'],
+                              input='', cwd=self.ticket, env=self.env, capture_output=True,
+                              text=True, timeout=15)
+
+    def configuration(self):
+        return confinement.configuration(self.ticket, [self.ticket / path for path in confinement.TRUST])
+
+    def test_all_generated_keys_are_accepted_by_pinned_cli(self):
+        result = self.parse(self.configuration())
+        self.assertEqual(result.returncode, 0, result.stderr.replace(str(self.root), '<temporary>'))
+
+    def test_effective_configuration_matches_the_complete_restrictive_policy(self):
+        wanted = self.configuration()
+        parsed = self.parse(wanted)
+        self.assertEqual(parsed.returncode, 0, parsed.stderr.replace(str(self.root), '<temporary>'))
+        actual = probe_codex.effective_config([self.binary, '--strict-config'], self.ticket, self.env)
+        confinement.verify(actual, wanted)
+
+    def test_strict_parser_rejects_the_original_unknown_field(self):
+        config = self.configuration()
+        config['application'] = {'network': {'enabled': False}}
+        result = self.parse(config)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('unknown configuration field `application`', result.stderr)
+
+    def test_rpc_failure_reports_actual_cli_stderr_and_exception(self):
+        config = self.configuration()
+        config['application'] = {'network': {'enabled': False}}
+        self.parse(config)
+        with redirect_stdout(io.StringIO()) as output, self.assertRaises((ValueError, OSError)):
+            probe_codex.effective_config([self.binary, '--strict-config'], self.ticket, self.env)
+        self.assertIn('app-server exception=', output.getvalue())
+        self.assertIn('unknown configuration field `application`', output.getvalue())
+        self.assertNotIn(str(self.root), output.getvalue())
+        self.assertEqual(len(output.getvalue().splitlines()), 1)
 
 
 @unittest.skipUnless(sys.platform == 'linux', 'La politique réelle reste sans preuve hors Linux')
@@ -60,6 +122,8 @@ class ConfinementPolicy(TrialFixture):
             lambda c: c.update(sandbox_mode='workspace-write'),
             lambda c: c['permissions']['forge_trial']['filesystem'].update({'/tmp': 'write'}),
             lambda c: c['features'].update(multi_agent=True),
+            lambda c: c['features'].update(auth_elicitation=True),
+            lambda c: c['features'].update(tool_suggest=True),
             lambda c: c.update(mcp_servers={'extra': {'enabled': True}}),
             lambda c: c['plugins'].update(extra={'enabled': True}),
             lambda c: c.update(web_search='cached'),
@@ -125,6 +189,17 @@ class HostProbeContracts(unittest.TestCase):
         with redirect_stdout(output):
             self.assertFalse(probe_codex.report('write-git', 'DENIED', 'ERROR'))
         self.assertEqual(output.getvalue(), 'write-git expected=DENIED observed=ERROR\n')
+
+    def test_diagnostic_keeps_class_and_only_first_stderr_line_with_temporary_paths_replaced(self):
+        with redirect_stdout(io.StringIO()) as output:
+            probe_codex.diagnostic('app-server', ValueError('private exception'),
+                                   'Error: /tmp/fixture with spaces/isolated/config.toml:74:2: unknown field\n'
+                                   'private second line', Path('/tmp/fixture with spaces'))
+        self.assertEqual(output.getvalue(), 'app-server exception=ValueError '
+                         'stderr="Error: <temporary>/isolated/config.toml:74:2: unknown field"\n')
+        with redirect_stdout(io.StringIO()) as output:
+            probe_codex.diagnostic('app-server', OSError(), 'Error: /tmp/other/socket: denied')
+        self.assertNotIn('/tmp/other', output.getvalue())
 
     def test_toml_serialization_preserves_paths_without_shell_interpolation(self):
         config = {'permissions': {'forge_trial': {'filesystem': {'/path with "quotes"': 'read'}}}}
@@ -200,6 +275,7 @@ class HostProbeContracts(unittest.TestCase):
             self.assertEqual(probe_codex.main(), 1)
         self.assertFalse(saved[1].exists())
         self.assertNotIn('private diagnostic', output.getvalue())
+        self.assertIn('exception=OSError', output.getvalue())
 
     def test_config_rpc_is_model_free_and_server_is_terminated(self):
         process = mock.MagicMock()
@@ -215,15 +291,36 @@ class HostProbeContracts(unittest.TestCase):
         self.assertEqual(popen.call_args.args[0], ['codex', 'app-server', '--stdio'])
         process.terminate.assert_called_once()
 
-    def test_config_rpc_error_terminates_without_echoing_server_output(self):
+    def test_config_rpc_error_terminates_and_reports_only_sanitized_first_stderr_line(self):
         process = mock.MagicMock()
         process.stdin = io.StringIO()
         process.stdout = io.StringIO(json.dumps({'id': 1, 'error': {'message': 'private'}}) + '\n')
         process.__enter__.return_value = process
-        with mock.patch('subprocess.Popen', return_value=process):
+        def start(*args, **kwargs):
+            kwargs['stderr'].write('Error: /tmp/fixture/isolated/config.toml:74:2: unknown field\nprivate\n')
+            return process
+        with mock.patch('subprocess.Popen', side_effect=start), redirect_stdout(io.StringIO()) as output:
             with self.assertRaisesRegex(ValueError, '^config unavailable$'):
                 probe_codex.effective_config(['codex'], Path('/unused'), {})
         process.terminate.assert_called_once()
+        self.assertIn('app-server exception=ValueError', output.getvalue())
+        self.assertIn('unknown field', output.getvalue())
+        self.assertNotIn('/tmp/fixture', output.getvalue())
+        self.assertNotIn('private', output.getvalue())
+
+    def test_empty_rpc_reply_reports_stderr_after_server_exit(self):
+        process = mock.MagicMock()
+        process.stdin = io.StringIO()
+        process.stdout = io.StringIO('')
+        process.__enter__.return_value = process
+        def start(*args, **kwargs):
+            # La ligne n'est disponible qu'après l'arrêt du serveur.
+            process.wait.side_effect = lambda **unused: kwargs['stderr'].write('Error: unknown field\n')
+            return process
+        with mock.patch('subprocess.Popen', side_effect=start), redirect_stdout(io.StringIO()) as output:
+            with self.assertRaises(json.JSONDecodeError):
+                probe_codex.effective_config(['codex'], Path('/unused'), {})
+        self.assertIn('exception=JSONDecodeError stderr="Error: unknown field"', output.getvalue())
 
     def test_cleanup_error_after_success_cannot_return_zero(self):
         temporary = mock.MagicMock()
@@ -235,4 +332,5 @@ class HostProbeContracts(unittest.TestCase):
              mock.patch.object(probe_codex.tempfile, 'TemporaryDirectory', return_value=temporary), \
              redirect_stdout(io.StringIO()) as output:
             self.assertEqual(probe_codex.main(), 1)
-        self.assertEqual(output.getvalue(), 'probe-runtime expected=COMPLETE observed=ERROR\n')
+        self.assertEqual(output.getvalue(), 'probe-runtime exception=OSError stderr=""\n'
+                         'probe-runtime expected=COMPLETE observed=ERROR\n')

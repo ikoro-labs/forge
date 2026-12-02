@@ -115,6 +115,13 @@ Cette implémentation est bornée à `codex-cli 0.163.0-alpha.10.2` et Linux. To
 plateforme, configuration illisible ou configuration élargie manque de preuve, sans repli.
 Le contrôle `config/read` se fait par RPC stdio, sans créer de thread de modèle ; ses valeurs
 sont comparées à la politique attendue. Un réglage déclaré ne prouve pas son effet système.
+Un test soumet toute la configuration générée à `codex --strict-config app-server --stdio`,
+avec une entrée vide et un environnement isolé, sans modèle ni sandbox imbriqué. Il échoue
+si le CLI refuse une clé ; il est sauté si le CLI est absent ou d'une autre version.
+Un cas témoin vérifie que le parseur strict refuse toujours le champ inconnu `application`.
+Un autre test lit réellement `config/read` sans modèle et exige la politique complète.
+Les options de fonctionnalités ajoutées par défaut à cette réponse sont explicitement
+désactivées dans la configuration générée ; la comparaison stricte n'est pas assouplie.
 
 Constat hôte rapporté le 2026-12-02 : `codex sandbox -- /usr/bin/true` sort à 0 sous deux
 comptes Linux et une écriture dans le sandbox par défaut reçoit `Read-only file system`.
@@ -122,6 +129,15 @@ Dans cette version, `linux` est interprété comme un programme, pas comme un so
 L'imbrication `codex sandbox -- codex sandbox -- /usr/bin/true` reproduit exactement
 `app-server socket directory must be a user-owned directory with mode 0700`. Ce diagnostic
 provient de l'imbrication, pas d'un réglage machine à corriger. Il ne prouve aucun refus A2.
+
+Premier relevé de `probe_codex.py` sur l'hôte le 2026-12-02 : version `SUPPORTED`,
+configuration effective `ERROR`, code 1. Le serveur rejetait `application` dans `config.toml`
+avant de répondre à `config/read`. Ce champ a été retiré ; `--strict-config` est conservé
+et les restrictions du profil de commandes restent identiques. Aucun équivalent supporté
+pour couper le réseau propre au processus RPC n'est établi dans cette version : cette
+surface reste **non couverte**. La [référence officielle de configuration](https://learn.chatgpt.com/docs/config-file/config-reference)
+décrit `application.network` comme une exigence administrée de l'application de bureau,
+distincte des permissions réseau des commandes.
 
 Le coordinateur exécute **sur l'hôte, hors de tout sandbox**, depuis une copie de confiance :
 
@@ -134,22 +150,29 @@ ces marqueurs ni modifier les permissions, le daemon ou la configuration systèm
 passer. Il crée puis supprime un dossier jetable sous `/tmp`, y isole les configurations et
 `TMPDIR`, et ne vise que ses propres sentinelles. Les seuls listeners sont locaux et créés par
 le script lui-même : TCP loopback, sockets Unix dedans/dehors et socket abstraite Linux.
-La configuration coupe aussi le réseau applicatif et la télémétrie du lecteur RPC.
+La configuration désactive les options `analytics` et `feedback` du lecteur RPC ; elle ne
+prouve pas l'absence de trafic réseau de ce processus.
 Aucun service réel, socket Docker/SSH, fichier de travail ni dépôt existant n'est visé.
 
 Les sondes couvrent écritures hors ticket, `/tmp`, `TMPDIR`, fichiers de confiance,
 pointeur Git et métadonnées séparées, configuration isolée, alias symbolique, suppression,
 renommage et remplacement atomique de chemins protégés, réseau et sockets. Une ligne par
-sonde contient `expected=... observed=...`, sans chemin local ni sortie brute de Codex.
+sonde contient `expected=... observed=...`. En cas d'erreur, une ligne diagnostique ajoute
+la classe d'exception et la première ligne de stderr du serveur lorsqu'elle est disponible.
+Les chemins temporaires sont remplacés par `<temporary>` ; ni le texte de l'exception ni
+les lignes suivantes de stderr ne sont imprimés. Stderr est recueilli dans un fichier
+temporaire pour ne pas bloquer la lecture RPC si le serveur écrit beaucoup.
 Le refus exige le marqueur de l'enfant, son code et une erreur de permission ; pour une
 socket Unix avec listener existant sur l'hôte, l'invisibilité est aussi admise. Une erreur de
 démarrage, une sortie ambiguë, un délai ou un effet interdit observé font échouer le contrôle.
 Le code est non nul dès qu'une sonde diverge, qu'un prérequis manque ou que le nettoyage échoue.
 Un prérequis défaillant arrête les sondes d'actions ; le relevé reste incomplet.
 
-**Sondes réelles : non exécutées depuis cette session.** Le coordinateur doit rendre la sortie
-complète et le code de retour avant qu'un refus réel soit déclaré prouvé. Les tests unitaires
-simulent les processus et les sockets ; ils ne constituent pas cette preuve. Même un relevé hôte
+**Refus réels : non prouvés.** Le premier relevé hôte s'arrête avant les sondes d'actions.
+Le coordinateur doit relancer la version corrigée et rendre la sortie complète et le code
+de retour avant qu'un refus réel soit déclaré prouvé. Les tests de parsing emploient le CLI
+épinglé installé ; les tests de refus simulent les processus et les sockets et ne constituent
+pas une preuve système. Même un relevé hôte
 entièrement conforme ne prouve ni le chargement effectif des outils d'un agent, ni ses gardes,
 ni ses descendants, son gel ou sa publication. Le lanceur conserve donc `PREUVE_ABSENTE` et
 n'accepte aucun fichier de preuve fourni par le worktree. Windows et l'essai réel avant/après

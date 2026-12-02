@@ -20,7 +20,11 @@ DISABLED = ('multi_agent', 'multi_agent_v2', 'apps', 'plugins', 'remote_plugin',
             'code_mode_host', 'hooks', 'memories', 'skill_search',
             'skill_mcp_dependency_install', 'workspace_dependencies',
             'request_permissions_tool', 'use_legacy_landlock', 'daemon_auto_start',
-            'web_search_cached', 'web_search_request', 'standalone_web_search')
+            'web_search_cached', 'web_search_request', 'standalone_web_search',
+            'api_key_cyber_access_programs', 'api_key_model_discovery', 'auth_elicitation',
+            'background_paginated_rollout_migration', 'codex_apps_mcp_2026_07_28',
+            'mcp_2026_07_28', 'mentions_v2', 'remote_control', 'tool_suggest',
+            'windows_sandbox_service')
 
 
 def build(policy: Policy) -> dict[str, Any]:
@@ -52,7 +56,6 @@ def configuration(worktree: Path, readonly: list[Path]) -> dict[str, Any]:
         'apps': {'_default': {'enabled': False, 'destructive_enabled': False,
                               'open_world_enabled': False}},
         'analytics': {'enabled': False}, 'feedback': {'enabled': False},
-        'application': {'network': {'enabled': False}},
     }
 
 
