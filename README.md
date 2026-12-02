@@ -115,6 +115,8 @@ passes, what is out of reach and what was tried:
 L'[essai explicite Codex ou Kimi](docs/essai-explicite.md) prépare un seul ticket désigné et
 consigne son état terminal. Il refuse encore tout agent réel faute de preuves de protection ;
 le tick et `agent-autonomy` ne le lancent pas.
+Le même guide décrit la politique Codex et les sondes sans modèle que le coordinateur
+exécute sur l'hôte, hors sandbox ; leurs refus réels restent à prouver.
 
 - Claude Code.
 - [uv](https://docs.astral.sh/uv/) : chaque hook se lance par `uv run`. Sans lui, les gardes ne

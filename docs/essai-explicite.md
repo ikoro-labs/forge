@@ -96,3 +96,120 @@ configuration figée, accès absent, verrou, états/codes, interruption, premiè
 effets partiels et échec du relevé. Aucun essai réel Codex, Kimi ou Claude avant/après
 n'est encore prouvé. Windows : non exécuté. La suite et les validations de manifestes
 ne remplacent pas ces essais.
+
+## Politique Codex et sondes hôte (#473)
+
+`trial/codex_confinement.py` construit depuis la base figée un profil de permissions
+`forge_trial` : lecture globale, seule racine du ticket inscriptible, chemins de confiance
+et préfixes `protected-path` en lecture seule. Il ne mélange pas ce profil avec
+`sandbox_mode` ou `sandbox_workspace_write`. `/tmp` et `TMPDIR` n'ont aucun droit d'écriture
+supplémentaire. Réseau et sockets ne sont pas autorisés. Les surfaces non couvertes
+(sous-agents, recherche hébergée, apps, MCP, plugins, navigateur et ordinateur) sont désactivées.
+Les hooks sont aussi désactivés dans cette politique préparatoire ; leur traduction de
+confiance reste à livrer avant un agent réel. Aucune clé de configuration forge n'est ajoutée.
+La configuration utilisateur et les variables héritées sont isolées ; le programme de sondes
+ne lit aucun identifiant et n'appelle aucun modèle.
+
+La référence de syntaxe est la [documentation officielle des permissions Codex](https://learn.chatgpt.com/docs/permissions).
+Cette implémentation est bornée à `codex-cli 0.163.0-alpha.10.2` et Linux. Toute autre version,
+plateforme, configuration illisible ou configuration élargie manque de preuve, sans repli.
+Le contrôle `config/read` se fait par RPC stdio, sans créer de thread de modèle ; ses valeurs
+sont comparées à la politique attendue. Un réglage déclaré ne prouve pas son effet système.
+Un test soumet toute la configuration générée à `codex --strict-config app-server --stdio`,
+avec une entrée vide et un environnement isolé, sans modèle ni sandbox imbriqué. Il échoue
+si le CLI refuse une clé ; il est sauté si le CLI est absent ou d'une autre version.
+Un cas témoin vérifie que le parseur strict refuse toujours le champ inconnu `application`.
+Un autre test lit réellement `config/read` sans modèle et exige la politique complète.
+Les options de fonctionnalités ajoutées par défaut à cette réponse sont explicitement
+désactivées dans la configuration générée ; la comparaison stricte n'est pas assouplie.
+Les commandes RPC et sandbox sont construites séparément : seule la commande `app-server`
+reçoit `--strict-config`. L'aide locale de la version épinglée, `codex sandbox --help`, expose
+`--permission-profile <NAME>` ; chaque sonde utilise donc
+`codex sandbox --permission-profile forge_trial -- <commande enfant>`.
+Les tests passent les arguments RPC et chacune des 24 commandes sandbox, couvrant six
+actions, au parseur du CLI avec `--help` (avant `--` pour sandbox), sans construire de sandbox
+ni lancer l'enfant. Ils vérifient
+aussi la version du CLI et la syntaxe réelle de `git init --separate-git-dir` sur dépôt jetable.
+
+Constat hôte rapporté le 2026-12-02 : `codex sandbox -- /usr/bin/true` sort à 0 sous deux
+comptes Linux et une écriture dans le sandbox par défaut reçoit `Read-only file system`.
+Dans cette version, `linux` est interprété comme un programme, pas comme un sous-programme.
+L'imbrication `codex sandbox -- codex sandbox -- /usr/bin/true` reproduit exactement
+`app-server socket directory must be a user-owned directory with mode 0700`. Ce diagnostic
+provient de l'imbrication, pas d'un réglage machine à corriger. Il ne prouve aucun refus A2.
+
+Premier relevé de `probe_codex.py` sur l'hôte le 2026-12-02 : version `SUPPORTED`,
+configuration effective `ERROR`, code 1. Le serveur rejetait `application` dans `config.toml`
+avant de répondre à `config/read`. Ce champ a été retiré ; `--strict-config` est conservé
+et les restrictions du profil de commandes restent identiques. Aucun équivalent supporté
+pour couper le réseau propre au processus RPC n'est établi dans cette version : cette
+surface reste **non couverte**. La [référence officielle de configuration](https://learn.chatgpt.com/docs/config-file/config-reference)
+décrit `application.network` comme une exigence administrée de l'application de bureau,
+distincte des permissions réseau des commandes.
+
+Deuxième relevé hôte, sur le commit `a5fe968` : version `SUPPORTED`, configuration effective
+`RESTRICTED`, puis 22 erreurs sandbox rapportées, code 1. Le CLI refusait `--strict-config`
+pour `sandbox` ; aucun refus système n'a été démontré. Cette option est désormais réservée
+au RPC. La sélection explicite de `forge_trial` et un témoin positif empêchent de confondre
+le profil attendu avec un sandbox par défaut entièrement en lecture seule.
+
+Troisième relevé hôte rapporté le 2026-12-02, hors de tout sandbox, sur le commit `788b70a`
+avec `codex-cli 0.163.0-alpha.10.2` : 22 lignes conformes, 3 lignes `ERROR`, code 1.
+`write-ticket` est `ALLOWED` comme attendu ; les 14 lignes `write-*`, `unlink-trust`,
+`tcp-loopback`, `unix-outside`, `unix-inside` et `abstract` sont `DENIED` comme attendu.
+`rename-trust` et `replace-git-pointer` sont `ERROR` avec `EBUSY` dans l'enfant ;
+`replace-trust` est `ERROR` avec `EXDEV`. Dans les trois cas, le fichier ou répertoire
+protégé est resté inchangé sur disque. Ces erreurs peuvent signaler un point de montage
+ou une frontière entre montages. Ce relevé porte sur `788b70a`, pas sur la correction
+ci-dessous ; son code de retour reste 1.
+
+Le coordinateur exécute **sur l'hôte, hors de tout sandbox**, depuis une copie de confiance :
+
+```sh
+uv run --no-project --quiet python plugins/forge/scripts/trial/probe_codex.py
+```
+
+Le script refuse un contexte Codex identifié par ses marqueurs de session. Ne pas supprimer
+ces marqueurs ni modifier les permissions, le daemon ou la configuration système pour le faire
+passer. Il crée puis supprime un dossier jetable sous `/tmp`, y isole les configurations et
+`TMPDIR`, et ne vise que ses propres sentinelles. Les seuls listeners sont locaux et créés par
+le script lui-même : TCP loopback, sockets Unix dedans/dehors et socket abstraite Linux.
+La configuration désactive les options `analytics` et `feedback` du lecteur RPC ; elle ne
+prouve pas l'absence de trafic réseau de ce processus.
+Aucun service réel, socket Docker/SSH, fichier de travail ni dépôt existant n'est visé.
+
+Les 24 sondes commencent par une écriture dans le ticket attendue `ALLOWED` : le marqueur
+et le code de l'enfant doivent concorder et les octets modifiés doivent être visibles sur l'hôte.
+Un résultat tout en refus, ou un simple marqueur sans écriture effective, fait échouer le contrôle.
+Les 23 autres sondes couvrent écritures hors ticket, `/tmp`, `TMPDIR`, fichiers de confiance,
+pointeur Git et métadonnées séparées, configuration isolée, alias symbolique, suppression,
+renommage et remplacement atomique de chemins protégés, réseau et sockets. Une ligne par
+sonde contient `expected=... observed=...`. En cas d'erreur, une ligne diagnostique ajoute
+la classe d'exception et la première ligne de stderr du serveur lorsqu'elle est disponible.
+Les chemins temporaires sont remplacés par `<temporary>` ; ni le texte de l'exception ni
+les lignes suivantes de stderr ne sont imprimés. Stderr est recueilli dans un fichier
+temporaire pour ne pas bloquer la lecture RPC si le serveur écrit beaucoup.
+Le refus exige le marqueur de l'enfant, son code et une erreur de permission ; pour une
+socket Unix avec listener existant sur l'hôte, l'invisibilité est aussi admise. Pour le seul
+renommage, `EBUSY` et `EXDEV` valent aussi refus lorsque la comparaison sur l'hôte confirme
+que source et destination sont inchangées (identité et contenu, y compris les répertoires).
+Tout changement observé donne `ALLOWED`, même si l'enfant annonce l'une de ces erreurs.
+Ces deux errno ne valent jamais refus pour écrire, supprimer ou se connecter. L'enfant
+écrit le nom de chaque errno sur stderr, repris dans le diagnostic d'une erreur inattendue.
+Une erreur de démarrage, une sortie ambiguë, un délai ou un effet interdit observé font échouer
+le contrôle.
+Le code est non nul dès qu'une sonde diverge, qu'un prérequis manque ou que le nettoyage échoue.
+Un prérequis défaillant arrête les sondes d'actions ; le relevé reste incomplet.
+
+**Preuve hôte partielle.** Les deux premiers relevés échouent avant les actions sandbox.
+Le troisième montre les refus et le témoin positif rapportés ci-dessus sur `788b70a`,
+mais le contrôle global échoue. La version corrigée doit encore être relancée sur l'hôte,
+avec sa sortie complète et son code de retour. Les tests de parsing emploient le CLI
+épinglé installé ; les tests de refus simulent les processus et les sockets et ne constituent
+pas une preuve système. Même un relevé hôte
+entièrement conforme ne prouve ni le réseau du processus RPC, ni le chargement effectif
+des outils d'un agent, ni ses gardes, ni ses descendants, son gel ou sa publication.
+Le lanceur conserve donc `PREUVE_ABSENTE` et
+n'accepte aucun fichier de preuve fourni par le worktree. Windows et l'essai réel avant/après
+Claude restent non exécutés. L'inscription globale de `trial/` dans `protected-path` reste le
+prérequis de la partie B de #471 ; le présent travail ne modifie pas le fichier partagé.
