@@ -49,6 +49,9 @@ ni l'offre du compte ni les protections. L'accès Kimi reste refusé faute de le
 An unreadable pause state is refused with `PAUSE`, including when `.claude` lacks directory
 search permission. A broken `PAUSED` symlink also blocks preparation and later pause checks.
 
+`run-budget` uses the `bounded_run` parser: the load ceiling may be fractional and the wait
+may be zero. For example, `4096 | 1.5 | 2 | 0` is valid. Missing keys still have no default.
+
 Le lanceur réclame atomiquement le verrou du ticket dans l'espace commun au dispatch.
 Il refuse un verrou existant, mort compris, vérifie les places et les zones applicables,
 puis relit pause et propriété du verrou avant l'exécution. Il garde sa propre identité
