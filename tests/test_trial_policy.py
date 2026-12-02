@@ -1,7 +1,11 @@
 """Trial preflight uses immutable policy and the verified main checkout."""
 
+import os
+import unittest
+
 import support  # noqa: F401
 from agent_lock import lock_path
+from bounded_run import key_budget
 from trial.policy import Refusal, Request, prepare
 from trial_support import TrialFixture
 
@@ -22,6 +26,38 @@ class TrialPreparation(TrialFixture):
         (self.root / ".claude/PAUSED").touch()
         with self.assertRaisesRegex(Refusal, "PAUSE"):
             self.prepare()
+
+    @unittest.skipUnless(os.name == "posix", "directory search permissions require POSIX")
+    def test_unsearchable_pause_directory_refuses_preparation(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("root bypasses directory search permissions")
+        folder = self.root / ".claude"
+        folder.mkdir()
+        pause = folder / "PAUSED"
+        pause.touch()
+        original_mode = folder.stat().st_mode
+        try:
+            folder.chmod(0o600)
+            with self.assertRaises(PermissionError):
+                pause.lstat()
+            with self.assertRaisesRegex(Refusal, "PAUSE"):
+                self.prepare()
+        finally:
+            folder.chmod(original_mode)
+
+    def test_fractional_load_and_zero_wait_budget_matches_bounded_run(self) -> None:
+        for value in ("4096 | 1.5 | 2 | 300", "4096 | 12 | 2 | 0", "4096 | 1.5 | 2 | 0"):
+            with self.subTest(value=value):
+                budget = key_budget({"run-budget": [value]})
+                self.assertEqual(budget["min_available_mb"], 4096)
+                (self.root / "docs/agents/usine-gardes.md").write_text(
+                    f"- `agent-slots` : `2`\n- `run-budget` : `{value}`\n", encoding="utf-8",
+                )
+                self.git("commit", "-qam", "Set test budget")
+                base = self.git("rev-parse", "HEAD")
+                self.git("-C", str(self.worktree), "checkout", "--detach", base)
+                self.request = Request(self.worktree, "471", "codex", base)
+                self.assertEqual(self.prepare().config["run-budget"], (value,))
 
     def test_no_git_metadata_refuses_without_falling_back_to_cwd(self) -> None:
         self.request = Request(self.home, "471", "codex", self.base)

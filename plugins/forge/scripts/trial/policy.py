@@ -11,6 +11,7 @@ from types import MappingProxyType
 from typing import Any
 
 import usine
+from bounded_run import key_budget
 
 
 class Refusal(Exception):
@@ -66,9 +67,15 @@ def control_root(worktree: Path) -> Path:
 
 
 def paused(root: Path) -> bool:
-    """A broken pause symlink still stops the launcher."""
+    """Only a missing pause is safe; broken symlinks and unreadable state stop launches."""
     path = root / ".claude" / "PAUSED"
-    return path.exists() or path.is_symlink()
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise Refusal("PAUSE") from error
+    return True
 
 
 def validate_config(config: Mapping[str, list[str]]) -> int | None:
@@ -79,6 +86,12 @@ def validate_config(config: Mapping[str, list[str]]) -> int | None:
         values = config[key]
         if len(values) != 1:
             raise Refusal("CONFIG_INVALIDE")
+        if key == "run-budget":
+            try:
+                key_budget(dict(config))
+            except ValueError as error:
+                raise Refusal("CONFIG_INVALIDE") from error
+            continue
         fields = [field.strip() for field in values[0].split("|")]
         if len(fields) != count or any(not re.fullmatch(r"[0-9]+", field) for field in fields):
             raise Refusal("CONFIG_INVALIDE")

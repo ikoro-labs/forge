@@ -46,6 +46,12 @@ accès, l'ouverture du ticket et ses dépendances sont vérifiés avant tout age
 Le lecteur Codex vérifie `codex login status` et la version installée ; cela ne prouve
 ni l'offre du compte ni les protections. L'accès Kimi reste refusé faute de lecteur éprouvé.
 
+An unreadable pause state is refused with `PAUSE`, including when `.claude` lacks directory
+search permission. A broken `PAUSED` symlink also blocks preparation and later pause checks.
+
+`run-budget` uses the `bounded_run` parser: the load ceiling may be fractional and the wait
+may be zero. For example, `4096 | 1.5 | 2 | 0` is valid. Missing keys still have no default.
+
 Le lanceur réclame atomiquement le verrou du ticket dans l'espace commun au dispatch.
 Il refuse un verrou existant, mort compris, vérifie les places et les zones applicables,
 puis relit pause et propriété du verrou avant l'exécution. Il garde sa propre identité
@@ -78,6 +84,10 @@ Le terminal est enregistré avant la libération du verrou. Un relevé impossibl
 un effet inconnu, un descendant vivant ou un nettoyage incomplet conserve le verrou.
 Aucune relance ni reprise automatique : l'humain doit prouver la fin des processus et
 rapprocher les effets avant la reprise manuelle prévue par le verrou commun.
+
+Adapter cleanup is attempted even if recording the `nettoyage` step fails, including on
+`ENOSPC`. A successful cleanup cannot turn that write failure into success or release the
+lock. If the terminal record also cannot be written, the launcher raises the write error.
 
 ## Preuves et limites
 

@@ -172,8 +172,12 @@ def launch(request: Request, read_ticket: Callable[[str], dict[str, Any]], acces
         failed_step = context.record["etape"]
         try:
             context.step("nettoyage")
+        except BaseException:
+            context.cleanup_ok = False
+        try:
             if probed:
-                context.cleanup_ok = adapter.cleanup(context)
+                # Cleanup must run even when recording its step failed.
+                context.cleanup_ok = adapter.cleanup(context) and context.cleanup_ok
         except BaseException:
             context.cleanup_ok = False
         if context.survivors:
