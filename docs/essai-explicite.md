@@ -96,3 +96,62 @@ configuration figée, accès absent, verrou, états/codes, interruption, premiè
 effets partiels et échec du relevé. Aucun essai réel Codex, Kimi ou Claude avant/après
 n'est encore prouvé. Windows : non exécuté. La suite et les validations de manifestes
 ne remplacent pas ces essais.
+
+## Politique Codex et sondes hôte (#473)
+
+`trial/codex_confinement.py` construit depuis la base figée un profil de permissions
+`forge_trial` : lecture globale, seule racine du ticket inscriptible, chemins de confiance
+et préfixes `protected-path` en lecture seule. Il ne mélange pas ce profil avec
+`sandbox_mode` ou `sandbox_workspace_write`. `/tmp` et `TMPDIR` n'ont aucun droit d'écriture
+supplémentaire. Réseau et sockets ne sont pas autorisés. Les surfaces non couvertes
+(sous-agents, recherche hébergée, apps, MCP, plugins, navigateur et ordinateur) sont désactivées.
+Les hooks sont aussi désactivés dans cette politique préparatoire ; leur traduction de
+confiance reste à livrer avant un agent réel. Aucune clé de configuration forge n'est ajoutée.
+La configuration utilisateur et les variables héritées sont isolées ; le programme de sondes
+ne lit aucun identifiant et n'appelle aucun modèle.
+
+La référence de syntaxe est la [documentation officielle des permissions Codex](https://learn.chatgpt.com/docs/permissions).
+Cette implémentation est bornée à `codex-cli 0.163.0-alpha.10.2` et Linux. Toute autre version,
+plateforme, configuration illisible ou configuration élargie manque de preuve, sans repli.
+Le contrôle `config/read` se fait par RPC stdio, sans créer de thread de modèle ; ses valeurs
+sont comparées à la politique attendue. Un réglage déclaré ne prouve pas son effet système.
+
+Constat hôte rapporté le 2026-12-02 : `codex sandbox -- /usr/bin/true` sort à 0 sous deux
+comptes Linux et une écriture dans le sandbox par défaut reçoit `Read-only file system`.
+Dans cette version, `linux` est interprété comme un programme, pas comme un sous-programme.
+L'imbrication `codex sandbox -- codex sandbox -- /usr/bin/true` reproduit exactement
+`app-server socket directory must be a user-owned directory with mode 0700`. Ce diagnostic
+provient de l'imbrication, pas d'un réglage machine à corriger. Il ne prouve aucun refus A2.
+
+Le coordinateur exécute **sur l'hôte, hors de tout sandbox**, depuis une copie de confiance :
+
+```sh
+uv run --no-project --quiet python plugins/forge/scripts/trial/probe_codex.py
+```
+
+Le script refuse un contexte Codex identifié par ses marqueurs de session. Ne pas supprimer
+ces marqueurs ni modifier les permissions, le daemon ou la configuration système pour le faire
+passer. Il crée puis supprime un dossier jetable sous `/tmp`, y isole les configurations et
+`TMPDIR`, et ne vise que ses propres sentinelles. Les seuls listeners sont locaux et créés par
+le script lui-même : TCP loopback, sockets Unix dedans/dehors et socket abstraite Linux.
+La configuration coupe aussi le réseau applicatif et la télémétrie du lecteur RPC.
+Aucun service réel, socket Docker/SSH, fichier de travail ni dépôt existant n'est visé.
+
+Les sondes couvrent écritures hors ticket, `/tmp`, `TMPDIR`, fichiers de confiance,
+pointeur Git et métadonnées séparées, configuration isolée, alias symbolique, suppression,
+renommage et remplacement atomique de chemins protégés, réseau et sockets. Une ligne par
+sonde contient `expected=... observed=...`, sans chemin local ni sortie brute de Codex.
+Le refus exige le marqueur de l'enfant, son code et une erreur de permission ; pour une
+socket Unix avec listener existant sur l'hôte, l'invisibilité est aussi admise. Une erreur de
+démarrage, une sortie ambiguë, un délai ou un effet interdit observé font échouer le contrôle.
+Le code est non nul dès qu'une sonde diverge, qu'un prérequis manque ou que le nettoyage échoue.
+Un prérequis défaillant arrête les sondes d'actions ; le relevé reste incomplet.
+
+**Sondes réelles : non exécutées depuis cette session.** Le coordinateur doit rendre la sortie
+complète et le code de retour avant qu'un refus réel soit déclaré prouvé. Les tests unitaires
+simulent les processus et les sockets ; ils ne constituent pas cette preuve. Même un relevé hôte
+entièrement conforme ne prouve ni le chargement effectif des outils d'un agent, ni ses gardes,
+ni ses descendants, son gel ou sa publication. Le lanceur conserve donc `PREUVE_ABSENTE` et
+n'accepte aucun fichier de preuve fourni par le worktree. Windows et l'essai réel avant/après
+Claude restent non exécutés. L'inscription globale de `trial/` dans `protected-path` reste le
+prérequis de la partie B de #471 ; le présent travail ne modifie pas le fichier partagé.

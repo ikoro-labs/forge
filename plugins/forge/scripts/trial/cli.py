@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from trial.codex_confinement import CodexAdapter
 from trial.launcher import Adapter, launch
 from trial.policy import Refusal, Request
 
@@ -59,7 +60,8 @@ def main(argv: list[str] | None = None) -> int:
     request = Request(args.worktree, args.ticket, args.tool, args.base)
     previous = signal.signal(signal.SIGTERM, interrupted)
     try:
-        result = launch(request, lambda number: read_ticket(args.repo, number), access, Adapter())
+        adapter = CodexAdapter() if args.tool == "codex" else Adapter()
+        result = launch(request, lambda number: read_ticket(args.repo, number), access, adapter)
         # A returned code without its readable record is never a success.
         record = json.loads(result.path.read_text(encoding="utf-8"))
         if record != result.record:

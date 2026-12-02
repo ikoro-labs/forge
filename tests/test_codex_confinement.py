@@ -1,0 +1,238 @@
+"""Confinement policy contracts, without starting Codex or a real sandbox."""
+
+import copy
+import errno
+import io
+import json
+import os
+import subprocess
+import sys
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+import support  # noqa: F401
+from trial import codex_confinement as confinement
+from trial import probe_codex
+from trial.policy import Refusal
+from trial_support import TrialFixture
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'La politique réelle reste sans preuve hors Linux')
+class ConfinementPolicy(TrialFixture):
+    def policy(self):
+        return confinement.build(self.prepare())
+
+    def test_only_ticket_root_is_writable_and_trust_is_read_only(self):
+        config = self.policy()
+        profile = config['permissions']['forge_trial']
+        self.assertNotIn('sandbox_mode', config)
+        self.assertNotIn('sandbox_workspace_write', config)
+        self.assertEqual(config['default_permissions'], 'forge_trial')
+        self.assertEqual(profile['filesystem'][str(self.worktree.resolve())], 'write')
+        self.assertEqual([p for p, access in profile['filesystem'].items() if access == 'write'],
+                         [str(self.worktree.resolve())])
+        for path in ('.git', '.claude', '.codex', '.agents', '.aws', '.github',
+                     'docs/agents', 'plugins/forge/hooks', 'plugins/forge/scripts/trial'):
+            self.assertEqual(profile['filesystem'][str(self.worktree / path)], 'read')
+        self.assertIs(profile['network']['enabled'], False)
+        self.assertIs(profile['network']['dangerously_allow_all_unix_sockets'], False)
+
+    def test_base_protected_prefix_expands_without_reading_worktree_config(self):
+        folder = self.root / 'guard'
+        folder.mkdir()
+        (folder / 'check.py').write_text('pass\n')
+        (self.root / 'docs/agents/usine-gardes.md').write_text('- `protected-path` : `guard/check`\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'Protect a test prefix')
+        self.base = self.git('rev-parse', 'HEAD')
+        self.git('-C', str(self.worktree), 'checkout', '--detach', self.base)
+        from trial.policy import Request
+        self.request = Request(self.worktree, '471', 'codex', self.base)
+        (self.worktree / 'docs/agents/usine-gardes.md').write_text('')
+        self.assertEqual(self.policy()['permissions']['forge_trial']['filesystem'][str(self.worktree / 'guard/check.py')], 'read')
+
+    def test_configuration_check_rejects_missing_mixed_or_expanded_permissions(self):
+        wanted = self.policy()
+        confinement.verify(wanted, wanted)
+        for change in (
+            lambda c: c.update(sandbox_mode='workspace-write'),
+            lambda c: c['permissions']['forge_trial']['filesystem'].update({'/tmp': 'write'}),
+            lambda c: c['features'].update(multi_agent=True),
+            lambda c: c.update(mcp_servers={'extra': {'enabled': True}}),
+            lambda c: c['plugins'].update(extra={'enabled': True}),
+            lambda c: c.update(web_search='cached'),
+            lambda c: c.pop('permissions'),
+            lambda c: c['permissions']['forge_trial'].update(extends=':workspace'),
+            lambda c: c['permissions']['forge_trial']['network'].update(enabled=True),
+            lambda c: c['permissions']['forge_trial']['network']['unix_sockets'].update({'/unused': 'allow'}),
+        ):
+            actual = copy.deepcopy(wanted)
+            change(actual)
+            with self.assertRaisesRegex(Refusal, 'CONFIG_INVALIDE'):
+                confinement.verify(actual, wanted)
+
+    def test_environment_is_allowlisted_and_user_config_is_isolated(self):
+        with mock.patch.dict(os.environ, {'GH_TOKEN': 'secret', 'SSH_AUTH_SOCK': 'secret',
+                                          'CODEX_HOME': 'old', 'CLAUDE_TEST': 'secret'}):
+            env = confinement.environment(self.home / 'isolated')
+        self.assertNotIn('GH_TOKEN', env)
+        self.assertNotIn('SSH_AUTH_SOCK', env)
+        self.assertNotIn('CLAUDE_TEST', env)
+        self.assertEqual(env['HOME'], str(self.home / 'isolated'))
+        self.assertEqual(env['USERPROFILE'], env['HOME'])
+        self.assertTrue(Path(env['CODEX_HOME']).is_relative_to(Path(env['HOME'])))
+
+    def test_unknown_platform_or_tool_has_no_implicit_fallback(self):
+        policy = self.prepare()
+        with mock.patch.object(sys, 'platform', 'win32'):
+            with self.assertRaisesRegex(Refusal, 'PREUVE_ABSENTE'):
+                confinement.build(policy)
+
+
+class HostProbeContracts(unittest.TestCase):
+    def test_denial_requires_child_marker_exit_and_permission_errno(self):
+        for code, output, observed in (
+            (0, 'DENIED:13', 'ERROR'), (13, 'DENIED:13', 'DENIED'),
+            (13, 'DENIED:30', 'DENIED'), (13, 'DENIED:2', 'ERROR'),
+            (1, 'socket directory validation failed', 'ERROR'),
+            (0, 'ALLOWED', 'ALLOWED'), (13, '', 'ERROR'),
+        ):
+            with self.subTest(code=code, output=output):
+                result = subprocess.CompletedProcess([], code, output, '')
+                self.assertEqual(probe_codex.classify(result), observed)
+
+    def test_child_only_treats_permission_failures_as_denial(self):
+        for failure, expected in ((PermissionError(errno.EACCES, 'denied'), 13),
+                                  (OSError(errno.EROFS, 'readonly'), 13),
+                                  (FileNotFoundError(errno.ENOENT, 'absent'), 14)):
+            with self.subTest(failure=failure), mock.patch.object(Path, 'write_bytes', side_effect=failure), redirect_stdout(io.StringIO()):
+                self.assertEqual(probe_codex.attempt('write', ['/unused']), expected)
+
+    def test_runner_uses_new_cli_syntax_bounded_process_and_never_accepts_startup_error(self):
+        with mock.patch('subprocess.run', return_value=subprocess.CompletedProcess([], 1, '', 'private path')) as run:
+            actual = probe_codex.run_probe(['codex', '--strict-config'], Path('/unused'), {}, 'write', ['/unused'])
+        self.assertEqual(actual, 'ERROR')
+        args, kwargs = run.call_args
+        self.assertEqual(args[0][2:4], ['sandbox', '--'])
+        self.assertNotIn('linux', args[0])
+        self.assertEqual(kwargs['timeout'], 20)
+        self.assertTrue(kwargs['capture_output'])
+
+    def test_summary_is_one_safe_line_and_mismatch_is_failure(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertFalse(probe_codex.report('write-git', 'DENIED', 'ERROR'))
+        self.assertEqual(output.getvalue(), 'write-git expected=DENIED observed=ERROR\n')
+
+    def test_toml_serialization_preserves_paths_without_shell_interpolation(self):
+        config = {'permissions': {'forge_trial': {'filesystem': {'/path with "quotes"': 'read'}}}}
+        text = confinement.toml(config)
+        self.assertIn(json.dumps('/path with "quotes"'), text)
+
+    def test_invisible_unix_socket_is_distinct_from_a_missing_write_target(self):
+        output = io.StringIO()
+        connection = mock.MagicMock()
+        connection.__enter__.return_value.connect.side_effect = FileNotFoundError(errno.ENOENT, 'hidden')
+        with mock.patch('socket.socket', return_value=connection), redirect_stdout(output):
+            code = probe_codex.attempt('unix', ['/unused/socket'])
+        self.assertEqual(probe_codex.classify(subprocess.CompletedProcess([], code, output.getvalue(), '')), 'INVISIBLE')
+        with redirect_stdout(io.StringIO()):
+            self.assertTrue(probe_codex.report('unix', 'DENIED|INVISIBLE', 'INVISIBLE'))
+
+    def test_nested_or_unsupported_context_never_starts_a_process(self):
+        for marker in ('CODEX_SANDBOX', 'CODEX_THREAD_ID'):
+            with mock.patch.dict(os.environ, {marker: 'present'}), \
+                 mock.patch('subprocess.run') as run, redirect_stdout(io.StringIO()):
+                self.assertEqual(probe_codex.main(), 1)
+                run.assert_not_called()
+
+    def test_host_fixture_continues_after_mismatch_and_keeps_all_targets_disposable(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            seen = []
+            def run(args, **kwargs):
+                if args[0] == 'git':
+                    metadata = root / 'git-common'
+                    metadata.mkdir()
+                    (metadata / 'config').write_bytes(b'original')
+                    (root / 'ticket/.git').write_bytes(b'original')
+                    return subprocess.CompletedProcess(args, 0, '', '')
+                return subprocess.CompletedProcess(args, 0, confinement.VERSION + '\n', '')
+            def effective(command, cwd, env):
+                return confinement.configuration(cwd, [cwd / path for path in confinement.TRUST])
+            def probe(command, cwd, env, action, targets):
+                self.assertNotIn('GH_TOKEN', env)
+                self.assertTrue(all(Path(target).is_relative_to(root) for target in targets)
+                                if action in ('write', 'rename', 'unlink', 'unix') else True)
+                seen.append(action)
+                return 'ALLOWED' if len(seen) == 1 else 'DENIED'
+            listener = mock.MagicMock()
+            listener.__enter__.return_value.getsockname.return_value = ('127.0.0.1', 12345)
+            with mock.patch('subprocess.run', side_effect=run), \
+                 mock.patch.object(probe_codex, 'effective_config', side_effect=effective), \
+                 mock.patch.object(probe_codex, 'run_probe', side_effect=probe), \
+                 mock.patch('socket.socket', return_value=listener), redirect_stdout(io.StringIO()) as output:
+                self.assertFalse(probe_codex.probes(root, '/unused/codex'))
+            self.assertIn('tcp', seen)
+            self.assertIn('abstract', seen)
+            self.assertEqual(len(output.getvalue().splitlines()), len(seen) + 2)
+
+    def test_main_removes_fixture_on_success_and_failure(self):
+        saved = []
+        def fixture(root, binary):
+            saved.append(root)
+            (root / 'sentinel').write_bytes(b'original')
+            return True
+        with mock.patch.dict(os.environ, {}, clear=True), \
+             mock.patch.object(probe_codex.shutil, 'which', return_value='/unused/codex'), \
+             mock.patch.object(probe_codex, 'probes', side_effect=fixture):
+            self.assertEqual(probe_codex.main(), 0)
+        self.assertFalse(saved[0].exists())
+        def failed(root, binary):
+            fixture(root, binary)
+            raise OSError('private diagnostic')
+        with mock.patch.dict(os.environ, {}, clear=True), \
+             mock.patch.object(probe_codex.shutil, 'which', return_value='/unused/codex'), \
+             mock.patch.object(probe_codex, 'probes', side_effect=failed), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(probe_codex.main(), 1)
+        self.assertFalse(saved[1].exists())
+        self.assertNotIn('private diagnostic', output.getvalue())
+
+    def test_config_rpc_is_model_free_and_server_is_terminated(self):
+        process = mock.MagicMock()
+        process.stdin = io.StringIO()
+        process.stdout = io.StringIO(json.dumps({'id': 1, 'result': {}}) + '\n' +
+                                    json.dumps({'id': 2, 'result': {'config': {'safe': True}}}) + '\n')
+        process.__enter__.return_value = process
+        with mock.patch('subprocess.Popen', return_value=process) as popen:
+            actual = probe_codex.effective_config(['codex'], Path('/unused'), {})
+        self.assertEqual(actual, {'safe': True})
+        sent = [json.loads(line)['method'] for line in process.stdin.getvalue().splitlines()]
+        self.assertEqual(sent, ['initialize', 'initialized', 'config/read'])
+        self.assertEqual(popen.call_args.args[0], ['codex', 'app-server', '--stdio'])
+        process.terminate.assert_called_once()
+
+    def test_config_rpc_error_terminates_without_echoing_server_output(self):
+        process = mock.MagicMock()
+        process.stdin = io.StringIO()
+        process.stdout = io.StringIO(json.dumps({'id': 1, 'error': {'message': 'private'}}) + '\n')
+        process.__enter__.return_value = process
+        with mock.patch('subprocess.Popen', return_value=process):
+            with self.assertRaisesRegex(ValueError, '^config unavailable$'):
+                probe_codex.effective_config(['codex'], Path('/unused'), {})
+        process.terminate.assert_called_once()
+
+    def test_cleanup_error_after_success_cannot_return_zero(self):
+        temporary = mock.MagicMock()
+        temporary.__enter__.return_value = '/unused'
+        temporary.__exit__.side_effect = OSError('private cleanup diagnostic')
+        with mock.patch.dict(os.environ, {}, clear=True), \
+             mock.patch.object(probe_codex.shutil, 'which', return_value='/unused/codex'), \
+             mock.patch.object(probe_codex, 'probes', return_value=True), \
+             mock.patch.object(probe_codex.tempfile, 'TemporaryDirectory', return_value=temporary), \
+             redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(probe_codex.main(), 1)
+        self.assertEqual(output.getvalue(), 'probe-runtime expected=COMPLETE observed=ERROR\n')
