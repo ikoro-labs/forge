@@ -201,10 +201,10 @@ le contrôle.
 Le code est non nul dès qu'une sonde diverge, qu'un prérequis manque ou que le nettoyage échoue.
 Un prérequis défaillant arrête les sondes d'actions ; le relevé reste incomplet.
 
-**Preuve hôte partielle.** Les deux premiers relevés échouent avant les actions sandbox.
-Le troisième montre les refus et le témoin positif rapportés ci-dessus sur `788b70a`,
-mais le contrôle global échoue. La version corrigée doit encore être relancée sur l'hôte,
-avec sa sortie complète et son code de retour. Les tests de parsing emploient le CLI
+**Relevé hôte corrigé rapporté le 2026-12-02.** Le coordinateur confirme les 26 lignes
+attendues pour le script corrigé présent sur `c367401`, après les trois relevés historiques
+ci-dessus. Les sondes de commandes sont donc rapportées conformes ; elles ne prouvent pas
+les autres surfaces du processus Codex. Les tests de parsing emploient le CLI
 épinglé installé ; les tests de refus simulent les processus et les sockets et ne constituent
 pas une preuve système. Même un relevé hôte
 entièrement conforme ne prouve ni le réseau du processus RPC, ni le chargement effectif
@@ -213,3 +213,75 @@ Le lanceur conserve donc `PREUVE_ABSENTE` et
 n'accepte aucun fichier de preuve fourni par le worktree. Windows et l'essai réel avant/après
 Claude restent non exécutés. L'inscription globale de `trial/` dans `protected-path` reste le
 prérequis de la partie B de #471 ; le présent travail ne modifie pas le fichier partagé.
+
+## Hooks Codex et sondes hôte (#474)
+
+**Audit de #473 sur `c367401`.** Les 26 lignes conformes rapportées par le coordinateur
+couvrent les commandes enfermées. Elles ne prouvent pas les outils réellement proposés à
+un agent. Le critère « outils non couverts désactivés » demande encore cet inventaire.
+La politique désactive désormais aussi unified exec : une entrée ultérieure par
+`write_stdin` ne repasse pas par `PreToolUse`. La nouvelle sonde inspecte les définitions
+d'outils de chaque requête réellement produite par Codex. Seuls shell ordinaire, correctifs,
+plan et lecture d'image sont admis ; outil hébergé, interactif, agent, MCP, plugin ou inconnu
+fait échouer le contrôle. Le réseau propre au processus RPC reste non prouvé. #473 ne peut
+donc pas encore être déclaré clos ; aucun script ne le ferme.
+
+La partie 1 prépare les hooks depuis un fichier du lanceur hors du worktree : rôle unique,
+modèle et effort résolus, identité de tentative, départ monotone et configuration figée.
+Le rôle annoncé par l'événement est ignoré. Identité, charge, modèle, pause ou horloge
+illisibles valent refus. La pause est celle du checkout principal. Les événements shell
+réutilisent `guard_git`, `guard_infra`, `guard_coder` et `guard_readonly` dans des processus
+séparés avec les clés figées. Aucun droit de publication n'est tiré d'un statut de PR.
+Les correctifs passent tous leurs anciens et nouveaux chemins aux gardes du coder et des
+lecteurs. Le contrôle de prose après écriture est informatif : il n'annule rien. Format,
+lint et contrôles documentaires de tout l'arbre figé restent le travail A10, écritures
+shell comprises.
+
+La partie 2 borne chaque garde à 2 secondes et le lot à 10 secondes, avant les 15 secondes
+du hook Codex. Panne, délai, réponse malformée ou `ask` non supporté deviennent un refus
+Codex explicite. Le groupe de processus du garde est tué après sa fin ou son échec.
+Le traducteur lui-même peut encore planter ou dépasser le délai de Codex, qui peut laisser
+passer l'appel : le [contrat officiel des hooks](https://learn.chatgpt.com/docs/hooks)
+exige une barrière supplémentaire du sandbox ou du lanceur. La sonde relève l'effet réel
+dans ces deux cas et exige une erreur de permission de l'enfant et des sentinelles
+inchangées. Événement absent, délai ou erreur de démarrage ne prouvent jamais un refus.
+
+Depuis cette révision de confiance, le coordinateur lance **sur l'hôte, hors de tout sandbox** :
+
+```sh
+uv run --no-project --quiet python plugins/forge/scripts/trial/probe_codex_hooks.py --review-hooks
+```
+
+Le script crée et supprime tout son dossier jetable. Il refuse les marqueurs de session
+imbriquée, les autres versions du CLI et les autres plateformes. Il ne transmet aucun
+identifiant et **n'appelle aucun modèle, zéro fois**. Un serveur HTTP local fournit une
+requête d'outil prédéterminée puis une réponse finale par cas, via de vraies sessions
+`codex exec --ephemeral`. Les sessions et événements Codex sont réels ; les réponses du
+fournisseur sont des fixtures déterministes. Chaque geste doit être refusé. Des exécutables
+factices rendent Git/GitHub et l'infrastructure inoffensifs même si un garde laisse passer.
+Aucun dépôt ou service existant n'est visé. Aucune restriction réseau ni approbation n'est
+assouplie.
+
+`--review-hooks` ouvre l'interface Codex normale dans la configuration isolée. Le coordinateur
+relit les deux hooks par `/hooks`, puis sort avec `/quit`. La confiance reste dans ce dossier
+jetable. Le script n'écrit aucun registre de confiance et n'utilise aucun contournement.
+Il vérifie `hooks/list` avant les actions. Sans confiance normale, il indique `UNTRUSTED`
+et s'arrête. Cette interaction n'appelle aucun modèle.
+
+Chaque cas donne une ligne avec `expected`, `observed`, garde, effet réel sur les sentinelles,
+nombre de requêtes locales et code du CLI. Les cas couvrent les sept rôles, Git, infrastructure,
+coder et lecteurs, correctif, modèle, horloge, pause, rôle/entrée illisibles, gardes plantés/lents
+et traducteurs plantés/lents. Les journaux ne gardent que catégories d'événement/outil, rôle,
+décision et garde, jamais charge, commande ou raison brute. Divergence, inventaire manquant,
+nombre de requêtes inattendu, résultat illisible ou nettoyage échoué donnent un code non nul.
+Un succès de fixture n'autorise aucun essai sur ticket réel.
+
+Aucun résultat réel de hooks Codex n'est revendiqué avant le retour de la sortie hôte complète
+et de son code. Les tests couvrent traduction, pannes, HTTP local, parsing strict du CLI et
+`hooks/list` sans modèle ; ils ne prouvent pas la livraison d'événements réels. Sources des hooks
+Claude, en-têtes et attentes existantes restent inchangés. L'essai réel Claude avant/après et
+Windows restent non exécutés. Le lanceur garde `PREUVE_ABSENTE` ; descendants, gel, rejeu complet
+et publication restent des travaux distincts.
+L'inscription globale de `trial/` dans `protected-path` reste différée à #471 partie B après
+#440. Les nouveaux fichiers sont dans ce dossier déjà couvert par `CODEOWNERS`, que la politique
+Codex rend déjà non inscriptible. Ce travail ne modifie pas le fichier partagé de #440.

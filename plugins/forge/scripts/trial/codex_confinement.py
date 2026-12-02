@@ -17,7 +17,7 @@ TRUST = ('.git', '.agents', '.codex', '.aws', '.claude', '.github', 'docs/agents
 DISABLED = ('multi_agent', 'multi_agent_v2', 'apps', 'plugins', 'remote_plugin',
             'browser_use', 'browser_use_external', 'computer_use', 'in_app_browser',
             'in_app_local_automation', 'image_generation', 'artifact', 'code_mode',
-            'code_mode_host', 'hooks', 'memories', 'skill_search',
+            'code_mode_host', 'unified_exec', 'hooks', 'memories', 'skill_search',
             'skill_mcp_dependency_install', 'workspace_dependencies',
             'request_permissions_tool', 'use_legacy_landlock', 'daemon_auto_start',
             'web_search_cached', 'web_search_request', 'standalone_web_search',
