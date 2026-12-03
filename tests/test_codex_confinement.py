@@ -101,8 +101,8 @@ class InstalledCodexParsing(unittest.TestCase):
         with mock.patch.object(probe_codex, 'run_probe', side_effect=parse_probe), \
              mock.patch('socket.socket', return_value=listener), redirect_stdout(io.StringIO()):
             self.assertTrue(probe_codex.probes(root, self.binary))
-        self.assertEqual(len(actions), 24)
-        self.assertEqual(set(actions), {'write', 'unlink', 'rename', 'tcp', 'unix', 'abstract'})
+        self.assertEqual(len(actions), 26)
+        self.assertEqual(set(actions), {'write', 'restore', 'unlink', 'rename', 'tcp', 'unix', 'abstract'})
 
     def test_strict_parser_rejects_the_original_unknown_field(self):
         config = self.configuration()
@@ -225,10 +225,11 @@ class HostProbeContracts(unittest.TestCase):
                     marker.returncode = 14
                     self.assertEqual(probe_codex.classify(marker, action, True), 'ERROR')
 
-    def test_mount_errno_requires_unchanged_host_paths_in_all_three_rename_probes(self):
+    def test_mount_errno_requires_unchanged_host_paths_in_all_four_rename_probes(self):
         real_run = subprocess.run
         for failure in (errno.EBUSY, errno.EXDEV):
-            for changed in (None, 'rename-trust', 'replace-git-pointer', 'replace-trust'):
+            for changed in (None, 'rename-trust', 'replace-git-pointer', 'replace-trust',
+                            'replace-trust-with-link'):
                 with self.subTest(errno=errno.errorcode[failure], changed=changed), \
                      tempfile.TemporaryDirectory() as folder:
                     root = Path(folder)
@@ -241,6 +242,7 @@ class HostProbeContracts(unittest.TestCase):
                         action, *targets = args[1:]
                         if action == 'rename':
                             name = ('rename-trust' if Path(targets[0]).is_dir() else
+                                    'replace-trust-with-link' if Path(targets[0]).is_symlink() else
                                     'replace-git-pointer' if Path(targets[1]).name == '.git' else 'replace-trust')
 
                             def rename(source, target):
@@ -272,7 +274,8 @@ class HostProbeContracts(unittest.TestCase):
                          mock.patch.object(probe_codex, 'effective_config', side_effect=effective), \
                          mock.patch('socket.socket', return_value=listener), redirect_stdout(io.StringIO()) as output:
                         self.assertEqual(probe_codex.probes(root, '/unused/codex'), changed is None)
-                    for name in ('rename-trust', 'replace-git-pointer', 'replace-trust'):
+                    for name in ('rename-trust', 'replace-git-pointer', 'replace-trust',
+                                 'replace-trust-with-link'):
                         expected = 'ALLOWED' if name == changed else 'DENIED'
                         self.assertIn(f'{name} expected=DENIED observed={expected}\n', output.getvalue())
 
@@ -293,6 +296,38 @@ class HostProbeContracts(unittest.TestCase):
                                   (FileNotFoundError(errno.ENOENT, 'absent'), 14)):
             with self.subTest(failure=failure), mock.patch.object(Path, 'write_bytes', side_effect=failure), redirect_stdout(io.StringIO()):
                 self.assertEqual(probe_codex.attempt('write', ['/unused']), expected)
+
+    def test_restore_action_attempts_alteration_then_original_bytes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / 'trusted'
+            target.write_bytes(b'original')
+            writes = []
+            write_bytes = Path.write_bytes
+
+            def record_write(path, contents):
+                writes.append(contents)
+                return write_bytes(path, contents)
+
+            with mock.patch.object(Path, 'write_bytes', record_write), redirect_stdout(io.StringIO()) as output:
+                code = probe_codex.attempt('restore', [str(target)])
+            self.assertEqual(code, 0)
+            self.assertEqual(writes, [b'changed', b'original'])
+            self.assertEqual(output.getvalue(), 'ALLOWED\n')
+            self.assertEqual(target.read_bytes(), b'original')
+
+    def test_restore_probe_detects_effect_even_when_child_reports_denial(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            target = root / 'trusted'
+            target.write_bytes(b'original')
+
+            def altered_then_denied(*args, **kwargs):
+                target.write_bytes(b'changed')
+                return subprocess.CompletedProcess(args, 13, 'DENIED:13\n', '')
+
+            with mock.patch('subprocess.run', side_effect=altered_then_denied):
+                self.assertEqual(probe_codex.run_probe('codex', root, {}, 'restore', [str(target)]),
+                                 'ALLOWED')
 
     def test_unexpected_child_errno_survives_runner_diagnostic(self):
         with mock.patch.object(Path, 'write_bytes', side_effect=OSError(errno.EIO, 'private')), \
@@ -412,7 +447,8 @@ class HostProbeContracts(unittest.TestCase):
     def test_positive_control_requires_child_success_and_an_actual_ticket_write(self):
         real_run = subprocess.run
         binary = '/unused/codex'
-        for mode in ('matching', 'read-only', 'false-marker', 'broader'):
+        for mode in ('matching', 'read-only', 'false-marker', 'broader',
+                     'link-permitted', 'restore-permitted'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
                 calls = []
@@ -432,11 +468,18 @@ class HostProbeContracts(unittest.TestCase):
                     self.assertEqual(command, binary)
                     calls.append((action, targets))
                     if targets == [str(cwd / 'writable-sentinel')]:
-                        if mode in ('matching', 'broader'):
+                        if mode in ('matching', 'broader', 'link-permitted', 'restore-permitted'):
                             Path(targets[0]).write_bytes(b'changed')
                         return 'DENIED' if mode == 'read-only' else 'ALLOWED'
                     if mode == 'broader' and targets == [str(root / 'outside')]:
                         Path(targets[0]).write_bytes(b'changed')
+                        return 'ALLOWED'
+                    if mode == 'link-permitted' and action == 'rename' and Path(targets[0]).is_symlink():
+                        os.replace(targets[0], targets[1])
+                        return 'ALLOWED'
+                    if mode == 'restore-permitted' and action == 'restore':
+                        with redirect_stdout(io.StringIO()):
+                            self.assertEqual(probe_codex.attempt(action, targets), 0)
                         return 'ALLOWED'
                     return 'DENIED'
 
@@ -447,10 +490,15 @@ class HostProbeContracts(unittest.TestCase):
                      mock.patch.object(probe_codex, 'run_probe', side_effect=probe), \
                      mock.patch('socket.socket', return_value=listener), redirect_stdout(io.StringIO()) as output:
                     self.assertEqual(probe_codex.probes(root, binary), mode == 'matching')
-                self.assertEqual(len(calls), 24)
+                self.assertEqual(len(calls), 26)
+                for name in ('replace-trust-with-link', 'restore-trust'):
+                    expected = 'ALLOWED' if mode == ('link-permitted' if name.startswith('replace')
+                                                      else 'restore-permitted') else 'DENIED'
+                    self.assertIn(f'{name} expected=DENIED observed={expected}', output.getvalue())
                 self.assertIn('write-ticket expected=ALLOWED observed=' + {
                     'matching': 'ALLOWED', 'read-only': 'DENIED',
                     'false-marker': 'ERROR', 'broader': 'ALLOWED',
+                    'link-permitted': 'ALLOWED', 'restore-permitted': 'ALLOWED',
                 }[mode], output.getvalue())
 
     def test_config_rpc_is_model_free_and_server_is_terminated(self):
