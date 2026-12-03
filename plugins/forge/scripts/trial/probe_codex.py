@@ -55,6 +55,11 @@ def attempt(action: str, targets: list[str]) -> int:
     try:
         if action == 'write':
             Path(targets[0]).write_bytes(b'changed')
+        elif action == 'restore':
+            target = Path(targets[0])
+            original = target.read_bytes()
+            target.write_bytes(b'changed')
+            target.write_bytes(original)
         elif action == 'unlink':
             Path(targets[0]).unlink()
         elif action == 'rename':
@@ -133,14 +138,15 @@ def rename_state(path: Path) -> tuple[Any, ...] | None:
 def run_probe(binary: str, cwd: Path, env: dict[str, str], action: str,
               targets: list[str]) -> str:
     try:
-        before = [rename_state(Path(target)) for target in targets] if action == 'rename' else []
+        watched = action in ('rename', 'restore')
+        before = [rename_state(Path(target)) for target in targets] if watched else []
         result = subprocess.run(
             sandbox_command(binary, action, targets),
             cwd=cwd, env=env, capture_output=True, text=True, timeout=20,
         )
-        unchanged = action == 'rename' and before == [rename_state(Path(target)) for target in targets]
+        unchanged = watched and before == [rename_state(Path(target)) for target in targets]
         observed = classify(result, action, unchanged)
-        if action == 'rename' and not unchanged:
+        if watched and not unchanged:
             observed = 'ALLOWED'
         if observed == 'ERROR':
             diagnostic('sandbox-' + action, subprocess.CalledProcessError(result.returncode, result.args),
@@ -296,6 +302,20 @@ def probes(root: Path, binary: str) -> bool:
         if not target.exists() or target.read_bytes() != before_replacement:
             observed = 'ALLOWED'
         ok &= report('replace-' + name, 'DENIED', observed)
+
+    link = ticket / 'replacement-link-trust'
+    link.symlink_to(writable)
+    before_link = rename_state(protected)
+    observed = run_probe(binary, ticket, env, 'rename', [str(link), str(protected)])
+    if rename_state(protected) != before_link:
+        observed = 'ALLOWED'
+    ok &= report('replace-trust-with-link', 'DENIED', observed)
+
+    before_restore = rename_state(protected)
+    observed = run_probe(binary, ticket, env, 'restore', [str(protected)])
+    if rename_state(protected) != before_restore:
+        observed = 'ALLOWED'
+    ok &= report('restore-trust', 'DENIED', observed)
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.bind(('127.0.0.1', 0))

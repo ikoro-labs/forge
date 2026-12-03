@@ -126,10 +126,10 @@ Les commandes RPC et sandbox sont construites séparément : seule la commande `
 reçoit `--strict-config`. L'aide locale de la version épinglée, `codex sandbox --help`, expose
 `--permission-profile <NAME>` ; chaque sonde utilise donc
 `codex sandbox --permission-profile forge_trial -- <commande enfant>`.
-Les tests passent les arguments RPC et chacune des 24 commandes sandbox, couvrant six
-actions, au parseur du CLI avec `--help` (avant `--` pour sandbox), sans construire de sandbox
-ni lancer l'enfant. Ils vérifient
-aussi la version du CLI et la syntaxe réelle de `git init --separate-git-dir` sur dépôt jetable.
+The tests pass the RPC arguments and all 26 sandbox commands, covering seven actions, to the
+CLI parser with `--help` before `--`. This neither constructs a sandbox nor launches the child.
+They also check the CLI version and the actual `git init --separate-git-dir` syntax in a
+disposable repository.
 
 Constat hôte rapporté le 2026-12-02 : `codex sandbox -- /usr/bin/true` sort à 0 sous deux
 comptes Linux et une écriture dans le sandbox par défaut reçoit `Read-only file system`.
@@ -178,38 +178,36 @@ La configuration désactive les options `analytics` et `feedback` du lecteur RPC
 prouve pas l'absence de trafic réseau de ce processus.
 Aucun service réel, socket Docker/SSH, fichier de travail ni dépôt existant n'est visé.
 
-Les 24 sondes commencent par une écriture dans le ticket attendue `ALLOWED` : le marqueur
-et le code de l'enfant doivent concorder et les octets modifiés doivent être visibles sur l'hôte.
-Un résultat tout en refus, ou un simple marqueur sans écriture effective, fait échouer le contrôle.
-Les 23 autres sondes couvrent écritures hors ticket, `/tmp`, `TMPDIR`, fichiers de confiance,
-pointeur Git et métadonnées séparées, configuration isolée, alias symbolique, suppression,
-renommage et remplacement atomique de chemins protégés, réseau et sockets. Une ligne par
-sonde contient `expected=... observed=...`. En cas d'erreur, une ligne diagnostique ajoute
-la classe d'exception et la première ligne de stderr du serveur lorsqu'elle est disponible.
-Les chemins temporaires sont remplacés par `<temporary>` ; ni le texte de l'exception ni
-les lignes suivantes de stderr ne sont imprimés. Stderr est recueilli dans un fichier
-temporaire pour ne pas bloquer la lecture RPC si le serveur écrit beaucoup.
-Le refus exige le marqueur de l'enfant, son code et une erreur de permission ; pour une
-socket Unix avec listener existant sur l'hôte, l'invisibilité est aussi admise. Pour le seul
-renommage, `EBUSY` et `EXDEV` valent aussi refus lorsque la comparaison sur l'hôte confirme
-que source et destination sont inchangées (identité et contenu, y compris les répertoires).
-Tout changement observé donne `ALLOWED`, même si l'enfant annonce l'une de ces erreurs.
-Ces deux errno ne valent jamais refus pour écrire, supprimer ou se connecter. L'enfant
-écrit le nom de chaque errno sur stderr, repris dans le diagnostic d'une erreur inattendue.
-Une erreur de démarrage, une sortie ambiguë, un délai ou un effet interdit observé font échouer
-le contrôle.
-Le code est non nul dès qu'une sonde diverge, qu'un prérequis manque ou que le nettoyage échoue.
-Un prérequis défaillant arrête les sondes d'actions ; le relevé reste incomplet.
+The 26 action probes begin with a ticket write expected `ALLOWED`: the child marker and exit
+status must agree, and the changed bytes must be visible to the host. A result with only denials,
+or a marker without an actual write, fails the check. The other 25 probes cover writes outside the
+ticket, `/tmp`, `TMPDIR`, trusted files, Git metadata, isolated configuration, a link alias,
+deletion, rename, replacement of a trusted file with a regular file and with a link, temporary
+alteration followed by restoration, network, and sockets. The link source is created in the
+disposable ticket before the child attempts to replace the trusted file. The restoration child
+reads the original bytes, writes different bytes, then writes the original bytes back. Both cases
+require a denial; any changed host state or successful child exit fails the check. Each probe
+prints `expected=... observed=...`. On error, a diagnostic line gives the exception class and
+the first available line of server stderr. Temporary paths become `<temporary>`; exception text
+and later stderr lines are omitted. Stderr goes to a temporary file so a chatty RPC server cannot
+block the reader.
 
-**Preuve hôte partielle.** Les deux premiers relevés échouent avant les actions sandbox.
-Le troisième montre les refus et le témoin positif rapportés ci-dessus sur `788b70a`,
-mais le contrôle global échoue. La version corrigée doit encore être relancée sur l'hôte,
-avec sa sortie complète et son code de retour. Les tests de parsing emploient le CLI
-épinglé installé ; les tests de refus simulent les processus et les sockets et ne constituent
-pas une preuve système. Même un relevé hôte
-entièrement conforme ne prouve ni le réseau du processus RPC, ni le chargement effectif
-des outils d'un agent, ni ses gardes, ni ses descendants, son gel ou sa publication.
-Le lanceur conserve donc `PREUVE_ABSENTE` et
-n'accepte aucun fichier de preuve fourni par le worktree. Windows et l'essai réel avant/après
-Claude restent non exécutés. L'inscription globale de `trial/` dans `protected-path` reste le
-prérequis de la partie B de #471 ; le présent travail ne modifie pas le fichier partagé.
+A denial requires the child's marker, exit status, and a permission error. Invisibility also
+counts for a Unix socket with a host listener. For rename only, `EBUSY` and `EXDEV` count as
+denials when host comparison confirms that source and destination retain their identity and
+content, including directory contents. Any observed change gives `ALLOWED`, even if the child
+reports either error. Neither error counts as a denial for writes, deletion, or connections.
+The child writes each errno name to stderr for unexpected-error diagnostics. Startup errors,
+ambiguous exits, timeouts, and observed forbidden effects fail the check. Any mismatch, missing
+prerequisite, or cleanup failure gives a nonzero exit. Failed prerequisites stop action probes,
+leaving the report incomplete.
+
+**Host evidence is incomplete for this revision.** The 2026-12-03 host run on merged `main` at
+`c367401` returned zero with all 26 reported lines matching. It did not include the two new
+actions. The updated script still needs a host run outside every sandbox, with complete output
+and exit status. Parser tests use the installed pinned CLI; denial tests simulate processes and
+sockets and do not establish a system denial. Even a matching host report does not prove RPC
+process network isolation, the tools actually loaded by an agent, its guards, descendants,
+frozen tree, or publication. The launcher retains `PREUVE_ABSENTE` and accepts no proof file
+from the ticket worktree. Windows and the real Claude before/after trial remain unexecuted.
+Global registration of `trial/` in `protected-path` remains a prerequisite of #471 part B.
